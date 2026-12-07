@@ -83,10 +83,17 @@ class Elm327Client(
 
         for (base in bitmapChain) {
             val pidEnum = ObdPid.fromPidNumber(base) ?: break
-            val rawResp = sendWithRetry(pidEnum.code).getOrElse {
-                return if (base == 0x00) Result.failure(it) else break
+            val rawResponse = sendWithRetry(pidEnum.code)
+            if (rawResponse.isFailure) {
+                val error = rawResponse.exceptionOrNull()
+                    ?: IllegalStateException("Command ${pidEnum.code} failed")
+                if (base == 0x00) {
+                    return Result.failure(error)
+                }
+                break
             }
 
+            val rawResp = rawResponse.getOrThrow()
             val parsed = CanFrameParser.parseResponse(rawResp, expectedMode = 0x41, expectedPid = base)
             if (parsed is CanParseResult.Success && parsed.payloads.isNotEmpty()) {
                 val p = parsed.payloads.first()
