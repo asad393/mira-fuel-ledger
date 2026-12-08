@@ -1,0 +1,6 @@
+[
+    {
+        "merged": "com.mirafuel.ledger.app-debug-66:/xml_file_paths.xml.flat",
+        "source": "com.mirafuel.ledger.app-main-68:/xml/file_paths.xml"
+    }
+]

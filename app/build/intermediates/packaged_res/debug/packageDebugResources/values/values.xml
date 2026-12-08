@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mira Fuel Ledger</string>
+    <string name="notification_channel_trip">Active Trip Tracking</string>
+    <string name="notification_channel_trip_desc">Persistent notification while recording OBD-II &amp; GPS journey telemetry</string>
+    <style name="Theme.MiraFuelLedger" parent="android:Theme.Material.Light.NoActionBar"/>
+</resources>
