@@ -1,0 +1,7 @@
+app/src/main/java/com/mirafuel/ledger/accounting/PsoPrice.kt:11:28: warning: 'constructor URL(String!)' is deprecated. Deprecated in Java
+ fun fetch():Double {val c=URL(URL_STRING).openConnection() as HttpsURLConnection;c.connectTimeout=10000;c.readTimeout=10000;try{require(c.responseCode==200);return parse(c.inputStream.bufferedReader().use{it.readText()})}finally{c.disconnect()}}
+                           ^
+Core checks passed: both fixtures, PID bitmaps, ISO-TP, fuel priority and gaps, MAF, MAP, GPS, engine states, accounting, calibration, PSO parser, DriveIQ policy.
+
+Android APK build: NOT EXECUTED. Gradle and Android SDK absent; curl to services.gradle.org failed: Could not resolve host.
+Android UI, WorkManager, GPS/foreground service lifecycle and real ECU integration: not tested in 0.2.0.

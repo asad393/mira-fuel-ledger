@@ -1,89 +1,49 @@
-# Mira Fuel Ledger
+# Mira Fuel Ledger 0.2.0 — DriveIQ update (unverified Android integration)
 
-Production-quality native Android application (Kotlin + Jetpack Compose + Room + Hilt) built specifically for a **2014 Daihatsu Mira e:S (658 cc petrol, likely LA300S)** to measure journey-by-journey fuel consumption via a **Bluetooth ELM327 OBD-II adapter** and **GPS**, and split **Office** commuting expenses **50/50** while keeping **Personal** journeys strictly separate.
+Native Kotlin / Compose project, package `com.mirafuel.ledger`. All application records are local. INTERNET permission is used for fetching the public PSO fuel-price page; no trip data is sent to PSO. This is a functional source implementation, not a certified or production-tested APK.
 
----
 
-## 1. Confirmed Vehicle & ECU Profile
+## What's new in 0.2.0
+- Remember a paired Bluetooth Classic SPP adapter, connect when the app starts, and retry while the foreground monitor is running. The adapter picker and permission controls have moved to Settings. No device dialog appears in the normal driving view.
+- Drive dashboard uses high-contrast teal/slate metric cards, ECU/GPS speed labels, trip start/end dates, first observed running-engine time, last observed RPM-zero time, completed probable Eco Idle duration, average speed including stops, estimated fuel and cost, and missing coverage.
+- DriveIQ is opt-in in Settings. It requires valid running-engine ECU data plus reliable GPS speed at or above 2.8 m/s (~10 km/h) sustained for five seconds. Trips are marked by a persistent DRIVEIQ event, default to PERSONAL and are unapproved. Reclassify and approve completed office trips explicitly. It never auto-starts simulator trips. Manual trip ending suppresses automatic re-start for two minutes. Parking is inferred from at least five minutes of stationary GPS and RPM zero or sustained ECU loss; this is not definitive ignition status. Automatic trip start is the detection time, not a fabricated earlier timestamp. Fuel and route before detection cannot be reconstructed.
+- Background monitoring uses an ongoing foreground service with End trip and Stop monitor actions. Android requires initial launch, user-granted precise location and Bluetooth permissions, and ongoing service permission. The monitor retries the remembered adapter while the app is closed or the screen is locked, provided Android retains the service. Force-stop, reboot, OEM task killing, permission revocation, Bluetooth disabled, or a dead phone can interrupt recording. No guaranteed automatic launch after reboot/force-stop is implemented; reopen the app after such events. Monitoring and frequent GPS/OBD polling consume battery. An adapter that remains powered with ignition off can also drain the car battery; unplug if needed.
+- GPS samples remain local and are displayed as an offline start-to-end route trace (not a street map). Rejected/gapped intervals are not connected. GPS availability and accuracy limit coverage; the trace may be incomplete. CSV/XLSX includes GPS coordinates and audit events.
+- PSO Premier Euro 5 price source: https://www.psopk.com/en/fuels/fuel-prices. Daily refresh uses Pakistan calendar dates, WorkManager network constraints and retries, with a successful fetch at most once per day except explicit refresh. It requires internet only for price lookup; all other functions work offline. If parsing fails or conflicting values appear, retain the cached price. Manual override remains active until you select Use PSO automatic price; each new trip snapshots the saved price. DriveIQ can record without a known price, but such a trip cannot be approved until the price is supplied. Historical price correction is explicit, audited and revokes approval. Website markup and live fetching still need phone testing; posted prices may differ by outlet. Never automatically apply today's price to prior trips.
+- Existing Room tables and package name are unchanged, so an update signed with the same key should retain history. Back up/export history before installation. Do not uninstall the old build to resolve a signature mismatch without understanding that it deletes the local database.
 
-| Parameter | Value |
-|---|---|
-| Vehicle | 2014 Daihatsu Mira e:S (JDM, 658 cc petrol, ~LA300S) |
-| Protocol | ISO 15765-4 CAN (11-bit ID, 500 kbaud) |
-| Functional Request ID | `7DF` |
-| Observed ECU Address | `7E8` (detected dynamically via `ATH1`) |
-| Calibration ID / CVN | `7H41M10` / `1244FA0A00000000` |
+## GitHub Actions build
+A workflow at `.github/workflows/android.yml` configures Java 17, Gradle 8.9 and SDK 35, then runs unit tests and creates a debug APK. Push this project (including hidden `.github`) into a private GitHub repository you control and run Android debug APK from Actions. On success, download the artifact `MiraFuelLedger-debug`. GitHub-hosted debug builds can have a different signing key from a previous APK; to update an installed app, use the original builder and signing key. This workflow has been supplied but has not been executed here.
 
----
+## Build
+Install Android Studio with Android SDK 35, JDK 17, and Gradle 8.9. Open this directory as a project and sync. Alternatively use an installed Gradle 8.9: `gradle :app:assembleDebug :app:testDebugUnitTest`. Debug APK should appear at `app/build/outputs/apk/debug/app-debug.apk` if the build succeeds. The Gradle wrapper is not bundled because the environment had no Gradle distribution or wrapper JAR. Generate it locally with `gradle wrapper --gradle-version 8.9`. Configure your own signing key for a release build; never share that key. `gradle :app:assembleRelease` without signing is not a signed release.
 
-## 2. Package Architecture (`com.mirafuel.ledger`)
+## Connect to the Mira
+1. With the car safely parked, connect the ELM327 to the 16-pin connector. Turn ignition on; start engine only in a ventilated area.
+2. Pair the adapter through Android Bluetooth settings using its documented PIN. Open the app and grant precise location, Bluetooth and notification permissions. Keep Bluetooth enabled. Go to Settings, select the paired adapter once, and check the current petrol price. Adapter selection is remembered. Enable DriveIQ if you want automatic recording.
+3. Select OFFICE or PERSONAL. The foreground service initializes CAN protocol 6 (11-bit/500 kbaud), functional request header 7DF and discovers supported PIDs. It selects the first ECU returning a valid supported bitmap (not hardcoded to 7E8). Verify it reports 7E8 for your vehicle; if another ECU responds, do not rely on the estimates until selection is verified. The Session class supports an explicit ECU and header override, not yet exposed in the UI.
+4. Review Sensors and Drive. The app will not manufacture an intake temperature, MAF, or fuel-rate reading. The two supplied screenshots alone do not prove that a fuel estimate is possible. If 015E, 0110 and 010F are all unsupported, the confirmed MAP and RPM alone are insufficient for this implementation.
+5. End manually after parking, or enable DriveIQ for inferred parking detection after five minutes of reliable stationary GPS and zero RPM or prolonged ECU loss. Short RPM-zero events do not end a journey. Review history and data gaps before approving an amount. Simulator runs cannot be approved. Use Ledger for day/week/month totals, record monthly cumulative payment, and export through Android's document picker.
+6. If the OS kills the service, reopen the app to resume monitoring; an active journey is recovered. Its intervening interval is marked missing. Disable battery restrictions manually if necessary; the app uses a foreground notification and bounded wake lock but has not been tested on real Android devices. Do not manipulate the phone while driving.
 
-- `bluetooth`: Classic SPP (`00001101-...`) and BLE GATT (`FFE0`/`FFF0`/`E7810A71-...`) transports with automatic transport detection and dual-mode fallback.
-- `obd`: `Elm327Client` AT initialization (`ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH1`, `ATSP6` with `ATSP0` fallback), `CanFrameParser` (single-frame + ISO-TP multi-frame), `ObdPidDecoder` (Mode 01 `0100`/`0120`/`0140`/`0160` bitmaps + 20+ PIDs), and `SimulatedElm327Transport` (Dataset A, Dataset B, and Karachi Eco Idle commute).
-- `ecu`: `EcuSessionManager` persisting discovered `SupportedSensorEntity` statuses (`SUPPORTED`, `UNSUPPORTED`, `NOT_TESTED`, `COMMUNICATION_ERROR`, `CURRENTLY_UNAVAILABLE`).
-- `sensors`: `SensorRepository` polling only supported PIDs and persisting raw `SensorReadingEntity` rows.
-- `fuel`: `FuelCalculationEngine` with strict priority:
-  1. `DIRECT_ECU` (PID `015E`) timestamp-based trapezoidal integration
-  2. `MAF_ESTIMATED` (PID `0110`) with `0144` equivalence ratio / open-loop handling & non-double-counted trims
-  3. `MAP_ESTIMATED` (Speed Density for 658 cc 4-stroke using `010B` MAP + `010C` RPM + configurable VE)
-  4. `CALIBRATED_MODEL` applying multi-fill-up calibration factor
-- `gps`: `GpsTracker` + `GpsDistanceFilter` (Haversine distance, accuracy <= 35 m, stationary drift suppression, jump rejection).
-- `trips`: `EcoIdleStateMachine` (distinguishes stationary idle, Eco Idle `RPM=0` auto-stop, signal restart, OBD dropout, and parked engine-off), `TripManager` (crash recovery, edit, split, merge, audit trail), and `TripTrackingService` (Android Foreground Service).
-- `accounting`: `AccountingEngine` & `AccountingRepository` (50/50 Office split, Personal exclusion, historical petrol price per trip, monthly settlement).
-- `calibration`: `CalibrationManager` (full-tank fill-up workflow with minimum sample guard).
-- `reports`: `ReportGenerator` (Daily/Weekly/Monthly summaries, CSV export, and offline OpenXML `.xlsx` export).
-- `database`: `MiraFuelDatabase` (Room SQLite with 11 entities + migration scaffolding).
-- `ui`: Jetpack Compose Material 3 screens (`DashboardScreen`, `TripsScreen`, `FinancialsScreen`, `DiagnosticsScreen`).
+## Fuel methodology
+Direct reported fuel rate takes precedence over MAF and MAP. MAF uses measured air mass / (AFR × lambda × density). PID 44 is interpreted as target normalized air/fuel ratio (lambda); verify the ECU convention during hardware validation. Without that reading, use lambda=1 only in indicated closed-loop operation. Fuel trims are logged but not multiplied into measured-air estimates: multiplying again could double-count feedback. Transient enrichment, deceleration fuel cut and sensor timing can still bias estimates. MAP requires measured IAT and uses the four-stroke speed density equation in SI units. Starting VE=0.75 is explicitly a configurable uncalibrated assumption, not measured on this car. Density=745 g/L and AFR=14.7 are initial reference assumptions. Calibration scales estimates only; it never changes reported direct fuel rates. Consecutive samples of different methods or versions and intervals exceeding 5 s are not integrated. Missing intervals are explicitly logged, including startup and recovery. RPM zero with valid model inputs is zero fuel; unknown RPM is not proof of shutdown. The engine-state classifier labels possible Eco Idle, not confirmed ignition status. Raw sensor responses and interval calculation rows are retained.
 
----
+## Calibration and accounting
+Record baseline full tank with zero interval litres. For subsequent same-level fills enter odometer, actual purchased and estimated litres for a homogeneous estimated interval. Minimum two qualifying intervals, 200 km and 10 L are engineering guardrails, not a statistical validation. Factor is aggregate actual / estimated. Do not combine different methods or direct ECU data. Currently the operator must verify these conditions manually. Price is snapshotted when a trip is created. Financial totals include only manually approved completed trips and exclude simulated trips. Amounts round at aggregate level to two decimals using decimal arithmetic, splitting office cost equally with residual rounding allocated to the owner's share. Approval accepts the observed total, not the missing fuel. Reports use device-local calendar dates and assign trips by start time.
 
-## 3. Build & APK Generation Instructions
+## Verification
+`./tools/test-core.sh` requires Kotlin JVM compiler and Java; this passed in the development container. `TEST_RESULTS.txt` records the actual run. JUnit invokes the same test suite in Android Studio. Fixture A/B bytes reproduce the displayed values to rounding; they are independent observations, not a time series or fuel calibration dataset. No APK was compiled in this environment: Android SDK and Gradle are absent and a new download attempt failed DNS. The user reported that the prior build connected and collected data successfully. This updated version has not been compiled or tested on a physical vehicle or emulator.
 
-> **Note on Sandbox Environment:** This project was authored in an offline Linux environment without the Android SDK, Gradle distribution, or internet access to Maven/Google repositories, so Gradle compilation and APK packaging must be run on a machine with Android Studio / Android SDK installed.
+## Remaining work / release blockers
+- Android compile, dependency resolution, Room schema generation and device acceptance testing. DB version 1 has no destructive migration fallback; future upgrades require explicit tested migrations. This update adds queries but does not change the version-1 schema; no migration is necessary for the supplied original source. If the installed APK has a different schema or signing key, compatibility must be verified before upgrading.
+- Bluetooth transport currently supports paired Classic SPP devices, rejects known BLE-only devices; vendor-specific BLE GATT transport, active discovery, bounded socket connect timeout, UI retry/poll configuration and ECU selection remain to be implemented. ELM clone formatting variants require hardware validation. Reconnect retry delay is 5 s after an error. Raw ISO-TP assembly supports sequence validation, but adapter-specific long-response formatting has not been verified.
+- DriveIQ has automatic start and conservative inferred end detection. Configurable trip-end delay, authoritative ignition discrimination, trip split/merge and numeric fuel correction remain unimplemented. Manual classification, pause/resume, end, category edits and approval changes are implemented. Pause boundaries and service crash recovery require lifecycle testing.
+- Sensor status UI lacks per-PID live communication-error state and full oxygen/MIL monitor decoding; raw data retained. PID 0131 is correctly distance since DTCs cleared, not distance since engine start. PID 0145 is relative throttle. No generic guaranteed ignition state.
+- The simulator has two selectable fixture modes in source; the UI defaults to A. No invented unknown sensors. Dashboard and sensor discovery now run while monitoring even outside a trip; fuel integration is only recorded for an active trip.
+- Reports provide current-period summaries, not a historical period picker. Export is a basic CSV/XLSX ledger and sensor/calculation dump, not a formatted workbook or full backup; GPS and audit events are now exported. Large exports are memory-bound. Settlement payments are a cumulative editable amount, not payment transaction history. Per-trip price edits are audited and revoke approval; numeric fuel adjustments and approval reason fields remain absent.
+- Calibration workflow accepts operator-entered estimates, rather than automatically reconciling fill-ups to trip data; homogeneous method checks are manual. Density/AFR defaults are stored in profile but not exposed in settings. VE is one coefficient, not a multidimensional map. Calibration is not validated for financial use. Raw acquisition timing and profile history need additional audit hardening.
+- Core test suite is not a substitute for Android integration tests. Do not use for actual shared payments until comparison against real fill-ups and hardware validation establishes acceptable uncertainty.
 
-### Prerequisites
-- **Android Studio Ladybug (2024.2+)** or newer with **JDK 17**
-- **Android SDK Platform 35** (`compileSdk = 35`, `minSdk = 26`)
-
-### Build Steps
-1. Open `MiraFuelLedger/` in Android Studio (it will download Gradle 8.9 and dependencies automatically).
-2. Run unit tests:
-   ```bash
-   ./gradlew testDebugUnitTest
-   ```
-3. Build Debug APK:
-   ```bash
-   ./gradlew assembleDebug
-   ```
-   Output: `app/build/outputs/apk/debug/app-debug.apk`
-4. Build Release APK (configure your keystore in `app/build.gradle.kts` `signingConfigs` first):
-   ```bash
-   ./gradlew assembleRelease
-   ```
-   Output: `app/build/outputs/apk/release/app-release.apk`
-
----
-
-## 4. Connecting to Your 2014 Daihatsu Mira e:S
-
-1. **Plug in the ELM327 Adapter**: Locate the 16-pin OBD-II port under the driver-side dashboard of your Mira e:S and seat the Bluetooth ELM327 adapter firmly.
-2. **Turn Ignition to ON (or Start Engine)**: Ensure the instrument cluster is powered so the `7E8` ECU responds on the 500 kbaud CAN bus.
-3. **Pair in Android Settings**: Pair the adapter (usually named `OBDII`, `ELM327`, or `Vgate`, PIN `1234` or `0000`).
-4. **Launch Mira Fuel Ledger**:
-   - Grant **Bluetooth**, **Precise Location**, and **Notifications** permissions.
-   - Disable battery optimization for **Mira Fuel Ledger** so background GPS + OBD recording is not killed during Karachi commutes.
-   - Open the **OBD/Cal** tab, tap your paired adapter, and wait for `ECU: ISO 15765-4 CAN (11-bit, 500 kbaud) @ 7E8`.
-   - Review the **ECU Sensor Availability** list to see whether your ECU supports `015E` (Direct Fuel Rate) or `0110` (MAF), or falls back to `010B` + `010C` Speed Density.
-5. **Track a Journey**:
-   - On the **Drive** tab, tap **OFFICE TRIP (50/50 Split)** or **PERSONAL TRIP (100% Mine)**.
-   - During **Eco Idle** stops at traffic signals, the app will display the `ECO IDLE STOP` badge and pause fuel accumulation without ending your trip.
-   - Tap **End Trip** when parked (or let the configurable 5-minute parked timeout close the trip automatically).
-6. **Calibrate with Real Fill-Ups**:
-   - Fill your tank to full, record the odometer in **OBD/Cal -> Full-Tank Calibration**, drive normally, and refill to full again. After 2+ full-tank fill-ups, the app applies a weighted calibration factor to improve Speed Density / MAF accuracy.
-
----
-
-## 5. Hardware Testing Limitations
-
-- Physical Bluetooth RFCOMM / BLE GATT communication with your specific ELM327 dongle and live 2014 Daihatsu Mira e:S ECU (`7H41M10`) requires on-vehicle testing.
-- Use **Connect Mira e:S Simulator** in the **OBD/Cal** tab to test the full UI, Eco Idle transitions, and Dataset A/B sensor parsing before connecting to the car.
+## Packages
+`obd`: CAN parsing, PID discovery and decoding; `bluetooth`: Classic ELM and simulator; `fuel`: independent estimation/integration; `gps`: distance filtering; `trips`: foreground service and engine state; `database`: Room entities/DAO; `accounting`: decimal 50/50 totals; `calibration`: fill-up factor; `reports`: CSV and XLSX; `ui`: Compose and AndroidViewModel. Manual dependency provisioning via Room singleton, not Hilt.
