@@ -5,11 +5,12 @@ import com.mirafuel.ledger.database.dao.SupportedSensorDao
 import com.mirafuel.ledger.database.entity.DataQuality
 import com.mirafuel.ledger.database.entity.SensorAvailabilityStatus
 import com.mirafuel.ledger.database.entity.SensorReadingEntity
+import com.mirafuel.ledger.database.entity.SupportedSensorEntity
 import com.mirafuel.ledger.ecu.EcuSessionManager
 import com.mirafuel.ledger.ecu.EcuStatus
-import com.mirafuel.ledger.obd.FuelSystemLoopState
-import com.mirafuel.ledger.database.entity.SupportedSensorEntity
 import com.mirafuel.ledger.obd.DtcReadResult
+import com.mirafuel.ledger.obd.FuelSystemLoopState
+import com.mirafuel.ledger.obd.Mode06Test
 import com.mirafuel.ledger.obd.ObdPid
 import com.mirafuel.ledger.obd.ProbedSensorRecord
 import kotlinx.coroutines.flow.Flow
@@ -19,34 +20,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class LiveSensorSnapshot(
-    val timestampMs: Long = 0L,
-    val rpm: Double? = null,
-    val speedKmh: Double? = null,
-    val mapKpa: Double? = null,
-    val mafGps: Double? = null,
-    val directFuelRateLph: Double? = null,
-    val coolantTempC: Double? = null,
-    val intakeAirTempC: Double? = null,
-    val baroPressureKpa: Double? = null,
-    val calculatedLoadPct: Double? = null,
-    val stftPct: Double? = null,
-    val ltftPct: Double? = null,
-    val commandedEqRatio: Double? = null,
-    val moduleVoltageV: Double? = null,
-    val throttlePosPct: Double? = null,
-    val pedalPosPct: Double? = null,
-    val o2B1S1Volts: Double? = null,
-    val o2B1S2Volts: Double? = null,
-    val timingAdvanceDeg: Double? = null,
-    val commandedEgrPct: Double? = null,
-    val egrErrorPct: Double? = null,
-    val fuelSystemLoop: FuelSystemLoopState = FuelSystemLoopState.UNKNOWN,
-    val milOn: Boolean = false,
-    val dtcCount: Int = 0,
-    val ecuSourceAddress: String = "7E8",
-    val communicationHealthy: Boolean = false
-)
+/** One plotted point of the in-memory live history. */
+data class LivePoint(val timestampMs: Long, val value: Double)
 
 @Singleton
 class SensorRepository @Inject constructor(
@@ -57,9 +32,17 @@ class SensorRepository @Inject constructor(
     private val _liveSnapshot = MutableStateFlow(LiveSensorSnapshot())
     val liveSnapshot: StateFlow<LiveSensorSnapshot> = _liveSnapshot.asStateFlow()
 
+    /** Last [HISTORY_POINTS] values per PID code, for real-time charts without hitting SQLite. */
+    private val _liveHistory = MutableStateFlow<Map<String, List<LivePoint>>>(emptyMap())
+    val liveHistory: StateFlow<Map<String, List<LivePoint>>> = _liveHistory.asStateFlow()
+
+    private var cycle = 0L
+    private var consecutiveFailedCycles = 0
+
     /**
-     * Polls ONLY PIDs discovered as supported by the ECU.
-     * Persists raw responses to Room so every fuel calculation can be reproduced later.
+     * Polls the PIDs scheduled for this cycle (see [PollScheduler]) — only PIDs the ECU
+     * reported as supported — and persists every raw response so all fuel and health
+     * calculations can be reproduced later.
      */
     suspend fun pollOnce(tripId: Long? = null, vehicleId: Long = 1L): LiveSensorSnapshot? {
         val status = ecuSessionManager.ecuStatus.value
@@ -69,39 +52,23 @@ class SensorRepository @Inject constructor(
             return null
         }
 
-        val supported = status.supportedPids
-        val priorityPids = listOf(
-            ObdPid.RPM,
-            ObdPid.MAP,
-            ObdPid.ENGINE_FUEL_RATE,
-            ObdPid.MAF,
-            ObdPid.SPEED,
-            ObdPid.STFT_B1,
-            ObdPid.LTFT_B1,
-            ObdPid.COOLANT_TEMP,
-            ObdPid.IAT,
-            ObdPid.COMMANDED_EQ_RATIO,
-            ObdPid.FUEL_SYSTEM_STATUS,
-            ObdPid.ENGINE_LOAD,
-            ObdPid.CONTROL_MODULE_VOLTAGE,
-            ObdPid.BARO_PRESSURE,
-            ObdPid.ACCEL_PEDAL_D,
-            ObdPid.O2_B1S1_V,
-            ObdPid.O2_B1S2_V,
-            ObdPid.TIMING_ADVANCE,
-            ObdPid.COMMANDED_EGR,
-            ObdPid.EGR_ERROR
-        ).filter { supported.contains(it) }
+        val previous = _liveSnapshot.value
+        val engineStopped = previous.communicationHealthy && (previous.rpm ?: 1.0) <= 0.0
+        val pids = PollScheduler.pidsForCycle(cycle, status.supportedPids, engineStopped)
+        cycle++
 
         val readingsToSave = mutableListOf<SensorReadingEntity>()
-        var snap = LiveSensorSnapshot(
-            timestampMs = System.currentTimeMillis(),
-            ecuSourceAddress = client.activeEcuAddress,
-            communicationHealthy = true
-        )
+        val now0 = System.currentTimeMillis()
+        // Carry forward slower-tier values unless they are stale (> 30 s old).
+        var snap = if (now0 - previous.timestampMs < 30_000L) {
+            previous.copy(timestampMs = now0, ecuSourceAddress = client.activeEcuAddress, communicationHealthy = true)
+        } else {
+            LiveSensorSnapshot(timestampMs = now0, ecuSourceAddress = client.activeEcuAddress, communicationHealthy = true)
+        }
         var anySuccess = false
+        val historyUpdates = mutableListOf<Pair<String, LivePoint>>()
 
-        for (pid in priorityPids) {
+        for (pid in pids) {
             val res = client.queryPid(pid)
             val now = System.currentTimeMillis()
             if (res.isSuccess) {
@@ -119,6 +86,7 @@ class SensorRepository @Inject constructor(
                         sourceEcuAddress = decoded.ecuAddress
                     )
                 )
+                decoded.numericValue?.let { historyUpdates.add(pid.code to LivePoint(now, it)) }
                 snap = applyDecodedToSnapshot(snap, pid, decoded.numericValue, decoded.extraValues)
             } else {
                 readingsToSave.add(
@@ -136,13 +104,58 @@ class SensorRepository @Inject constructor(
             }
         }
 
+        // Research log: PIDs the ECU transmits that this app has no decoder for (raw only).
+        if (cycle % RAW_EXTRA_EVERY == 1L && status.extraPidNumbers.isNotEmpty()) {
+            for (num in status.extraPidNumbers) {
+                client.queryRawMode01(num).onSuccess { (raw, _) ->
+                    readingsToSave.add(
+                        SensorReadingEntity(
+                            tripId = tripId,
+                            timestampMs = System.currentTimeMillis(),
+                            pid = "01%02X".format(num),
+                            rawResponse = raw,
+                            parsedValue = null,
+                            unit = "raw",
+                            dataQuality = DataQuality.VALID,
+                            sourceEcuAddress = client.activeEcuAddress
+                        )
+                    )
+                }
+            }
+        }
+
         if (readingsToSave.isNotEmpty()) {
             sensorReadingDao.insertAll(readingsToSave)
+        }
+        if (historyUpdates.isNotEmpty()) appendHistory(historyUpdates)
+
+        if (anySuccess) {
+            consecutiveFailedCycles = 0
+        } else {
+            consecutiveFailedCycles++
+            if (consecutiveFailedCycles >= LOST_AFTER_FAILED_CYCLES) {
+                consecutiveFailedCycles = 0
+                ecuSessionManager.markConnectionLost("No ECU response for $LOST_AFTER_FAILED_CYCLES cycles")
+            }
         }
 
         val finalSnap = snap.copy(communicationHealthy = anySuccess)
         _liveSnapshot.value = finalSnap
         return if (anySuccess) finalSnap else null
+    }
+
+    private fun appendHistory(updates: List<Pair<String, LivePoint>>) {
+        val map = _liveHistory.value.toMutableMap()
+        for ((code, point) in updates) {
+            val list = map[code].orEmpty()
+            map[code] = (list + point).takeLast(HISTORY_POINTS)
+        }
+        _liveHistory.value = map
+    }
+
+    fun clearLiveHistory() {
+        _liveHistory.value = emptyMap()
+        cycle = 0L
     }
 
     fun observeLoggedReadingsCount(): Flow<Int> = sensorReadingDao.observeTotalCount()
@@ -152,6 +165,13 @@ class SensorRepository @Inject constructor(
 
     suspend fun getLoggedReadings(limit: Int = 50000): List<SensorReadingEntity> =
         sensorReadingDao.getAllReadings(limit)
+
+    /** Deletes raw readings older than [retentionDays]; trip features are kept forever. */
+    suspend fun pruneOldReadings(retentionDays: Int): Int {
+        if (retentionDays <= 0) return 0
+        val cutoff = System.currentTimeMillis() - retentionDays * 24L * 3600_000L
+        return sensorReadingDao.deleteOlderThan(cutoff)
+    }
 
     /**
      * Discovers all transmitted Mode 01 PIDs (0100..01C0), probes each one,
@@ -207,6 +227,7 @@ class SensorRepository @Inject constructor(
                     sourceEcuAddress = rec.ecuAddress
                 )
             )
+            rec.parsedValue?.let { appendHistory(listOf(rec.pidCode to LivePoint(now, it))) }
         }
 
         if (sensorEntities.isNotEmpty()) {
@@ -224,9 +245,27 @@ class SensorRepository @Inject constructor(
         return client.readAllDtcs()
     }
 
+    suspend fun clearDtcs(): Result<Unit> {
+        val client = ecuSessionManager.getClient()
+            ?: return Result.failure(IllegalStateException("ECU not connected"))
+        return client.clearDtcs()
+    }
+
+    /** Reads all Mode 06 monitor results; empty list if the ECU does not support Service 06. */
+    suspend fun readMode06(): Result<List<Mode06Test>> {
+        val client = ecuSessionManager.getClient()
+            ?: return Result.failure(IllegalStateException("ECU not connected"))
+        val mids = ecuSessionManager.mode06Mids ?: client.discoverMode06Mids().getOrElse {
+            ecuSessionManager.mode06Mids = emptySet()
+            return Result.failure(it)
+        }.also { ecuSessionManager.mode06Mids = it }
+        if (mids.isEmpty()) return Result.failure(NoSuchElementException("Mode 06 not supported by this ECU"))
+        return Result.success(client.readMode06(mids))
+    }
+
     suspend fun markSensorStatus(vehicleId: Long, pid: ObdPid, status: SensorAvailabilityStatus) {
         supportedSensorDao.upsert(
-            com.mirafuel.ledger.database.entity.SupportedSensorEntity(
+            SupportedSensorEntity(
                 vehicleId = vehicleId,
                 pid = pid.code,
                 name = pid.displayName,
@@ -238,49 +277,16 @@ class SensorRepository @Inject constructor(
         )
     }
 
-    private fun applyDecodedToSnapshot(
-        snap: LiveSensorSnapshot,
-        pid: ObdPid,
-        value: Double?,
-        extra: Map<String, Double>
-    ): LiveSensorSnapshot {
-        return when (pid) {
-            ObdPid.RPM -> snap.copy(rpm = value)
-            ObdPid.SPEED -> snap.copy(speedKmh = value)
-            ObdPid.MAP -> snap.copy(mapKpa = value)
-            ObdPid.MAF -> snap.copy(mafGps = value)
-            ObdPid.ENGINE_FUEL_RATE -> snap.copy(directFuelRateLph = value)
-            ObdPid.COOLANT_TEMP -> snap.copy(coolantTempC = value)
-            ObdPid.IAT -> snap.copy(intakeAirTempC = value)
-            ObdPid.BARO_PRESSURE -> snap.copy(baroPressureKpa = value)
-            ObdPid.ENGINE_LOAD -> snap.copy(calculatedLoadPct = value)
-            ObdPid.STFT_B1 -> snap.copy(stftPct = value)
-            ObdPid.LTFT_B1 -> snap.copy(ltftPct = value)
-            ObdPid.COMMANDED_EQ_RATIO -> snap.copy(commandedEqRatio = value)
-            ObdPid.CONTROL_MODULE_VOLTAGE -> snap.copy(moduleVoltageV = value)
-            ObdPid.THROTTLE_POS -> snap.copy(throttlePosPct = value)
-            ObdPid.ACCEL_PEDAL_D -> snap.copy(pedalPosPct = value)
-            ObdPid.O2_B1S1_V -> snap.copy(o2B1S1Volts = value)
-            ObdPid.O2_B1S2_V -> snap.copy(o2B1S2Volts = value)
-            ObdPid.TIMING_ADVANCE -> snap.copy(timingAdvanceDeg = value)
-            ObdPid.COMMANDED_EGR -> snap.copy(commandedEgrPct = value)
-            ObdPid.EGR_ERROR -> snap.copy(egrErrorPct = value)
-            ObdPid.FUEL_SYSTEM_STATUS -> {
-                val loop = when (value?.toInt()) {
-                    1 -> FuelSystemLoopState.OPEN_LOOP_INSUFFICIENT_TEMP
-                    2 -> FuelSystemLoopState.CLOSED_LOOP_O2_FEEDBACK
-                    4 -> FuelSystemLoopState.OPEN_LOOP_ENGINE_LOAD_OR_DECEL
-                    8 -> FuelSystemLoopState.OPEN_LOOP_SYSTEM_FAILURE
-                    16 -> FuelSystemLoopState.CLOSED_LOOP_O2_FAULT
-                    else -> FuelSystemLoopState.UNKNOWN
-                }
-                snap.copy(fuelSystemLoop = loop)
-            }
-            ObdPid.MONITOR_STATUS -> snap.copy(
-                milOn = (extra["milOn"] ?: 0.0) > 0.5,
-                dtcCount = (extra["dtcCount"] ?: 0.0).toInt()
-            )
-            else -> snap
-        }
+    companion object {
+        const val HISTORY_POINTS = 180
+        const val LOST_AFTER_FAILED_CYCLES = 6
+        const val RAW_EXTRA_EVERY = 30L
+
+        fun applyDecodedToSnapshot(
+            snap: LiveSensorSnapshot,
+            pid: ObdPid,
+            value: Double?,
+            extra: Map<String, Double>
+        ): LiveSensorSnapshot = SnapshotMapper.apply(snap, pid, value, extra)
     }
 }

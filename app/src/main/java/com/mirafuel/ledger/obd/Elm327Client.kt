@@ -214,11 +214,20 @@ class Elm327Client(
         val rawMap = linkedMapOf<String, String>()
         var milOn = false
         var ecuCount = 0
+        var readiness: List<ReadinessMonitor> = emptyList()
 
         queryPid(ObdPid.MONITOR_STATUS).onSuccess { (decoded, raw) ->
             rawMap["0101"] = raw
             milOn = (decoded.extraValues["milOn"] ?: 0.0) > 0.5
             ecuCount = (decoded.extraValues["dtcCount"] ?: 0.0).toInt()
+            readiness = Mode06Decoder.decodeReadiness(
+                listOf(
+                    0,
+                    (decoded.extraValues["rdyB"] ?: 0.0).toInt(),
+                    (decoded.extraValues["rdyC"] ?: 0.0).toInt(),
+                    (decoded.extraValues["rdyD"] ?: 0.0).toInt()
+                )
+            )
         }
 
         val raw03 = sendWithRetry("03").getOrElse { return Result.failure(it) }.trim()
@@ -240,7 +249,8 @@ class Elm327Client(
                 confirmed = confirmed,
                 pending = pending,
                 permanent = permanent,
-                rawResponses = rawMap
+                rawResponses = rawMap,
+                readiness = readiness
             )
         )
     }
@@ -261,6 +271,61 @@ class Elm327Client(
             is CanParseResult.NoData -> Result.failure(NoSuchElementException("NO DATA for ${pid.code}"))
             is CanParseResult.Error -> Result.failure(IllegalStateException("${parsed.reason} for ${pid.code}"))
         }
+    }
+
+    /**
+     * Queries a Mode 01 PID by number, including PIDs this app has no decoder for.
+     * Returns the raw response and the payload data bytes.
+     */
+    suspend fun queryRawMode01(pidNumber: Int): Result<Pair<String, List<Int>>> {
+        val code = "01%02X".format(pidNumber)
+        val raw = sendWithRetry(code).getOrElse { return Result.failure(it) }
+        return when (val parsed = CanFrameParser.parseResponse(raw, expectedMode = 0x41, expectedPid = pidNumber)) {
+            is CanParseResult.Success -> Result.success(raw.trim() to parsed.payloads.first().dataBytes)
+            is CanParseResult.NoData -> Result.failure(NoSuchElementException("NO DATA for $code"))
+            is CanParseResult.Error -> Result.failure(IllegalStateException("${parsed.reason} for $code"))
+        }
+    }
+
+    /** Mode 04: clears stored DTCs, freeze frame and resets readiness monitors. */
+    suspend fun clearDtcs(): Result<Unit> {
+        val raw = sendWithRetry("04", timeoutMs = 5000).getOrElse { return Result.failure(it) }
+        val clean = raw.uppercase().replace(" ", "")
+        return if (clean.contains("44")) Result.success(Unit)
+        else Result.failure(IllegalStateException("ECU refused clear: ${raw.trim()}"))
+    }
+
+    /** Discovers which Mode 06 monitor IDs (MIDs) the ECU supports. */
+    suspend fun discoverMode06Mids(): Result<Set<Int>> {
+        val supported = mutableSetOf<Int>()
+        for (base in listOf(0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0)) {
+            val cmd = "06%02X".format(base)
+            val raw = sendWithRetry(cmd).getOrNull() ?: break
+            val parsed = CanFrameParser.parseResponse(raw, expectedMode = 0x46, expectedPid = base)
+            if (parsed !is CanParseResult.Success) {
+                if (base == 0x00) return Result.failure(NoSuchElementException("Mode 06 not supported"))
+                break
+            }
+            val bits = Mode06Decoder.decodeSupportedMids(base, parsed.payloads.first().dataBytes)
+            supported.addAll(bits.filter { !Mode06Decoder.isSupportMid(it) })
+            if (!bits.contains(base + 0x20)) break
+        }
+        return if (supported.isEmpty()) Result.failure(NoSuchElementException("No Mode 06 monitors")) else Result.success(supported)
+    }
+
+    /** Reads every test result of the given Mode 06 monitors. */
+    suspend fun readMode06(mids: Collection<Int>): List<Mode06Test> {
+        val out = mutableListOf<Mode06Test>()
+        for (mid in mids.sorted()) {
+            val raw = sendWithRetry("06%02X".format(mid)).getOrNull() ?: continue
+            val parsed = CanFrameParser.parseResponse(raw, expectedMode = 0x46, expectedPid = mid)
+            if (parsed is CanParseResult.Success) {
+                parsed.payloads.forEach { p ->
+                    out.addAll(Mode06Decoder.parseRecords(listOf(p.pid) + p.dataBytes, p.ecuAddress))
+                }
+            }
+        }
+        return out
     }
 
     private suspend fun queryMode09String(cmd: String): String? {

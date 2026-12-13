@@ -2,7 +2,9 @@ package com.mirafuel.ledger.trips
 
 import com.mirafuel.ledger.database.dao.CalibrationDao
 import com.mirafuel.ledger.database.dao.FuelCalculationDao
+import com.mirafuel.ledger.database.dao.DriveFeatureDao
 import com.mirafuel.ledger.database.dao.FuelPriceDao
+import com.mirafuel.ledger.database.dao.SensorReadingDao
 import com.mirafuel.ledger.database.dao.TripDao
 import com.mirafuel.ledger.database.dao.TripSegmentDao
 import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
@@ -17,7 +19,8 @@ import com.mirafuel.ledger.fuel.FuelCalculationEngine
 import com.mirafuel.ledger.fuel.FuelRateEstimate
 import com.mirafuel.ledger.gps.GpsDistanceFilter
 import com.mirafuel.ledger.gps.GpsPoint
-import com.mirafuel.ledger.maintenance.MaintenanceRepository
+import com.mirafuel.ledger.maintenance.HealthRepository
+import com.mirafuel.ledger.maintenance.PostTripAnalyzer
 import com.mirafuel.ledger.sensors.LiveSensorSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,8 +46,13 @@ data class ActiveTripState(
     val ecoIdleStoppedSeconds: Long = 0L,
     val stationaryIdleSeconds: Long = 0L,
     val hasIncompleteData: Boolean = false,
-    val statusMessage: String = "Ready"
-)
+    val statusMessage: String = "Ready",
+    val fuelPricePerLitre: Double = 0.0,
+    val simulated: Boolean = false
+) {
+    val costPkr: Double get() = fuelConsumedLitres * fuelPricePerLitre
+    val kmPerLitre: Double? get() = if (fuelConsumedLitres > 0.02) distanceKm / fuelConsumedLitres else null
+}
 
 @Singleton
 class TripManager @Inject constructor(
@@ -53,7 +61,9 @@ class TripManager @Inject constructor(
     private val fuelCalcDao: FuelCalculationDao,
     private val fuelPriceDao: FuelPriceDao,
     private val calibrationDao: CalibrationDao,
-    private val maintenanceRepository: MaintenanceRepository
+    private val sensorReadingDao: SensorReadingDao,
+    private val driveFeatureDao: DriveFeatureDao,
+    private val postTripAnalyzer: PostTripAnalyzer
 ) {
     private val mutex = Mutex()
     private val fuelEngine = FuelCalculationEngine(displacementCc = 658)
@@ -86,8 +96,11 @@ class TripManager @Inject constructor(
             calculationMethod = unfinished.calculationMethod,
             confidenceLevel = unfinished.confidenceLevel,
             ecoIdleStoppedSeconds = unfinished.ecoIdleStoppedSeconds,
+            stationaryIdleSeconds = unfinished.stationaryIdleSeconds,
             hasIncompleteData = true, // Recovered after app restart -> mark gap
-            statusMessage = "Recovered active trip after restart"
+            statusMessage = "Recovered active trip after restart",
+            fuelPricePerLitre = unfinished.fuelPricePerLitre,
+            simulated = unfinished.notes?.startsWith(HealthRepository.SIM_TAG) == true
         )
         lastSampleTimestampMs = null // Prevents integrating across app-dead gap
         prevGpsPoint = null
@@ -97,7 +110,8 @@ class TripManager @Inject constructor(
     suspend fun startTrip(
         category: TripCategory,
         classificationConfirmed: Boolean = true,
-        tripEndDelaySeconds: Long = 300L
+        tripEndDelaySeconds: Long = 300L,
+        simulated: Boolean = false
     ): Long = mutex.withLock {
         // Prevent duplicate active trips
         val existing = tripDao.getActiveUnfinishedTrip()
@@ -123,7 +137,8 @@ class TripManager @Inject constructor(
             classificationConfirmed = classificationConfirmed,
             fuelPricePerLitre = price,
             calibrationVersion = cal.version,
-            isCompleted = false
+            isCompleted = false,
+            notes = if (simulated) "${HealthRepository.SIM_TAG} – recorded with the simulator" else null
         )
         val tripId = tripDao.insert(trip)
 
@@ -133,7 +148,9 @@ class TripManager @Inject constructor(
             isRecording = true,
             isPaused = false,
             startTimestampMs = now,
-            statusMessage = "${category.displayName} trip started"
+            statusMessage = "${category.displayName} trip started",
+            fuelPricePerLitre = price,
+            simulated = simulated
         )
         return tripId
     }
@@ -213,6 +230,8 @@ class TripManager @Inject constructor(
         var confidence = state.confidenceLevel
         var incomplete = state.hasIncompleteData
         var currRate = 0.0
+        // ECU-speed distance used while GPS is silent (declared here: v1.3.0 declared it inside
+        // the else-if below but used it after the block, which did not compile).
         var ecuFallbackDistKm = 0.0
 
         if (transition.state == EngineOperationalState.ECO_IDLE_AUTO_STOP ||
@@ -299,6 +318,13 @@ class TripManager @Inject constructor(
         val durationSec = ((now - existing.startTimestampMs) / 1000L).coerceAtLeast(0L)
         val expense = state.fuelConsumedLitres * existing.fuelPricePerLitre
 
+        // Accidental start (button tapped, then ended straight away): discard instead of polluting the ledger.
+        if (durationSec < MIN_TRIP_SECONDS && state.distanceKm < MIN_TRIP_KM) {
+            deleteTripData(tripId)
+            resetAfterEnd("Trip discarded (under $MIN_TRIP_SECONDS s)")
+            return null
+        }
+
         val completed = existing.copy(
             endTimestampMs = now,
             distanceKm = state.distanceKm,
@@ -316,17 +342,42 @@ class TripManager @Inject constructor(
             isCompleted = true,
             hasIncompleteData = state.hasIncompleteData,
             incompleteReason = if (state.hasIncompleteData) "OBD/GPS gap or restart occurred" else null,
-            notes = reason ?: existing.notes
+            notes = listOfNotNull(existing.notes, reason).joinToString(" • ").ifBlank { null }
         )
         tripDao.update(completed)
-        try { maintenanceRepository.evaluateAndSaveForTrip(tripId) } catch (_: Exception) {}
+        postTripAnalyzer.onTripCompleted(tripId)
 
-        _activeState.value = ActiveTripState(statusMessage = "Trip saved")
+        resetAfterEnd("Trip saved")
+        return completed
+    }
+
+    private fun resetAfterEnd(message: String) {
+        _activeState.value = ActiveTripState(statusMessage = message)
         prevGpsPoint = null
         lastSampleTimestampMs = null
         lastFuelRateLph = 0.0
+        activeSegmentId = null
+        activeSegmentType = null
         ecoIdleMachine.reset()
-        return completed
+    }
+
+    /** Deletes a trip with its segments, fuel steps, raw readings and health features. */
+    suspend fun deleteTrip(tripId: Long) = mutex.withLock {
+        if (_activeState.value.tripId == tripId) return@withLock
+        deleteTripData(tripId)
+    }
+
+    /** Removes every trip recorded with the simulator. */
+    suspend fun deleteSimulatedTrips(): Int = mutex.withLock {
+        val ids = tripDao.getSimulatedTripIds().filter { it != _activeState.value.tripId }
+        ids.forEach { deleteTripData(it) }
+        ids.size
+    }
+
+    private suspend fun deleteTripData(tripId: Long) {
+        sensorReadingDao.deleteForTrip(tripId)
+        driveFeatureDao.deleteForTrip(tripId)
+        tripDao.deleteById(tripId) // segments + fuel calculations cascade
     }
 
     private suspend fun persistProgress() {
@@ -338,6 +389,7 @@ class TripManager @Inject constructor(
                 distanceKm = state.distanceKm,
                 durationSeconds = state.durationSeconds,
                 ecoIdleStoppedSeconds = state.ecoIdleStoppedSeconds,
+                stationaryIdleSeconds = state.stationaryIdleSeconds,
                 estimatedFuelLitres = state.fuelConsumedLitres,
                 calculationMethod = state.calculationMethod,
                 fuelExpensePkr = state.fuelConsumedLitres * existing.fuelPricePerLitre,
@@ -446,6 +498,7 @@ class TripManager @Inject constructor(
             distanceKm = totalDist,
             durationSeconds = t1.durationSeconds + t2.durationSeconds,
             ecoIdleStoppedSeconds = t1.ecoIdleStoppedSeconds + t2.ecoIdleStoppedSeconds,
+            stationaryIdleSeconds = t1.stationaryIdleSeconds + t2.stationaryIdleSeconds,
             estimatedFuelLitres = totalFuel,
             calculationMethod = t1.calculationMethod,
             fuelPricePerLitre = weightedPrice,
@@ -462,6 +515,11 @@ class TripManager @Inject constructor(
         tripDao.deleteById(firstTripId)
         tripDao.deleteById(secondTripId)
         return mergedId
+    }
+
+    companion object {
+        const val MIN_TRIP_SECONDS = 30L
+        const val MIN_TRIP_KM = 0.05
     }
 
     private fun minOfConfidence(a: ConfidenceLevel, b: ConfidenceLevel): ConfidenceLevel {

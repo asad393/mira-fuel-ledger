@@ -8,6 +8,9 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mirafuel.ledger.database.dao.CalibrationDao
+import com.mirafuel.ledger.database.dao.DriveFeatureDao
+import com.mirafuel.ledger.database.dao.Mode06Dao
+import com.mirafuel.ledger.database.dao.ServiceRecordDao
 import com.mirafuel.ledger.database.dao.FuelCalculationDao
 import com.mirafuel.ledger.database.dao.FuelPriceDao
 import com.mirafuel.ledger.database.dao.MaintenanceSnapshotDao
@@ -19,6 +22,9 @@ import com.mirafuel.ledger.database.dao.TripDao
 import com.mirafuel.ledger.database.dao.TripSegmentDao
 import com.mirafuel.ledger.database.dao.VehicleDao
 import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
+import com.mirafuel.ledger.database.entity.DriveFeatureEntity
+import com.mirafuel.ledger.database.entity.Mode06ResultEntity
+import com.mirafuel.ledger.database.entity.ServiceRecordEntity
 import com.mirafuel.ledger.database.entity.FillUpRecordEntity
 import com.mirafuel.ledger.database.entity.FuelCalculationEntity
 import com.mirafuel.ledger.database.entity.FuelPriceEntity
@@ -47,9 +53,12 @@ import kotlinx.coroutines.launch
         MonthlySettlementEntity::class,
         CalibrationProfileEntity::class,
         FillUpRecordEntity::class,
-        MaintenanceSnapshotEntity::class
+        MaintenanceSnapshotEntity::class,
+        DriveFeatureEntity::class,
+        ServiceRecordEntity::class,
+        Mode06ResultEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(MiraConverters::class)
@@ -65,6 +74,9 @@ abstract class MiraFuelDatabase : RoomDatabase() {
     abstract fun monthlySettlementDao(): MonthlySettlementDao
     abstract fun calibrationDao(): CalibrationDao
     abstract fun maintenanceSnapshotDao(): MaintenanceSnapshotDao
+    abstract fun driveFeatureDao(): DriveFeatureDao
+    abstract fun serviceRecordDao(): ServiceRecordDao
+    abstract fun mode06Dao(): Mode06Dao
 
     companion object {
         const val DATABASE_NAME = "mira_fuel_ledger.db"
@@ -110,6 +122,102 @@ abstract class MiraFuelDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v1.4.0: adds per-trip drive features (cross-trip predictive maintenance),
+         * the service log and Mode 06 monitor history. Existing trips, raw readings,
+         * settlements and calibration are untouched. SQL generated from the entities
+         * and validated against SQLite.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `drive_features` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`tripId` INTEGER NOT NULL, " +
+                        "`timestampMs` INTEGER NOT NULL, " +
+                        "`odometerKm` REAL, " +
+                        "`distanceKm` REAL NOT NULL, " +
+                        "`durationSec` INTEGER NOT NULL, " +
+                        "`fuelLitres` REAL NOT NULL, " +
+                        "`kmPerL` REAL, " +
+                        "`sampleCount` INTEGER NOT NULL, " +
+                        "`warmMinutes` REAL NOT NULL, " +
+                        "`coldStart` INTEGER NOT NULL, " +
+                        "`idleRpmMean` REAL, " +
+                        "`idleRpmStd` REAL, " +
+                        "`idleMapKpa` REAL, " +
+                        "`idleThrottlePct` REAL, " +
+                        "`idleLoadPct` REAL, " +
+                        "`ltftMean` REAL, " +
+                        "`stftIdleMean` REAL, " +
+                        "`stftCruiseMean` REAL, " +
+                        "`trimIdleTotal` REAL, " +
+                        "`trimCruiseTotal` REAL, " +
+                        "`trimHighLoadTotal` REAL, " +
+                        "`mafSdDivergencePct` REAL, " +
+                        "`timingIdleDeg` REAL, " +
+                        "`timingCruiseDeg` REAL, " +
+                        "`timingHighLoadDeg` REAL, " +
+                        "`o2UpActivity` REAL, " +
+                        "`o2UpAmplitudeV` REAL, " +
+                        "`o2DownActivity` REAL, " +
+                        "`o2DownMeanV` REAL, " +
+                        "`catIndex` REAL, " +
+                        "`coolantMaxC` REAL, " +
+                        "`coolantCruiseC` REAL, " +
+                        "`coolantIdleMaxC` REAL, " +
+                        "`warmupRateCPerMin` REAL, " +
+                        "`minutesAbove105` REAL, " +
+                        "`chargingIdleV` REAL, " +
+                        "`chargingCruiseV` REAL, " +
+                        "`voltageStdRunning` REAL, " +
+                        "`engineOffMinV` REAL, " +
+                        "`restartDipMinV` REAL, " +
+                        "`wotMapDeficitKpa` REAL, " +
+                        "`iatRiseC` REAL, " +
+                        "`egrErrAbsMean` REAL, " +
+                        "`harshAccelCount` INTEGER NOT NULL, " +
+                        "`harshBrakeCount` INTEGER NOT NULL, " +
+                        "`overRevSeconds` REAL NOT NULL, " +
+                        "`idlePct` REAL, " +
+                        "`highLoadPct` REAL, " +
+                        "`avgMovingSpeedKmh` REAL, " +
+                        "`maxSpeedKmh` REAL, " +
+                        "`maxRpm` REAL, " +
+                        "`ecoScore` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `service_records` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`itemKey` TEXT NOT NULL, " +
+                        "`timestampMs` INTEGER NOT NULL, " +
+                        "`odometerKm` REAL, " +
+                        "`costPkr` REAL, " +
+                        "`notes` TEXT)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `mode06_results` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`timestampMs` INTEGER NOT NULL, " +
+                        "`odometerKm` REAL, " +
+                        "`mid` INTEGER NOT NULL, " +
+                        "`tid` INTEGER NOT NULL, " +
+                        "`uasid` INTEGER NOT NULL, " +
+                        "`testValue` REAL NOT NULL, " +
+                        "`minLimit` REAL NOT NULL, " +
+                        "`maxLimit` REAL NOT NULL, " +
+                        "`unit` TEXT NOT NULL, " +
+                        "`passed` INTEGER NOT NULL, " +
+                        "`limitUsage` REAL, " +
+                        "`ecuAddress` TEXT NOT NULL)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_drive_features_tripId` ON `drive_features` (`tripId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_drive_features_timestampMs` ON `drive_features` (`timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_service_records_itemKey_timestampMs` ON `service_records` (`itemKey`, `timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mode06_results_mid_tid_timestampMs` ON `mode06_results` (`mid`, `tid`, `timestampMs`)")
+            }
+        }
+
         fun build(context: Context): MiraFuelDatabase {
             lateinit var instance: MiraFuelDatabase
             instance = Room.databaseBuilder(
@@ -125,7 +233,7 @@ abstract class MiraFuelDatabase : RoomDatabase() {
                         }
                     }
                 })
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
             return instance
         }

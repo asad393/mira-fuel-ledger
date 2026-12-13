@@ -1,19 +1,39 @@
 name: Build Debug APK
-on: [push, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - run: gradle testDebugUnitTest assembleDebug
+
+      - name: Unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Upload unit-test report (only if tests failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
-          name: MiraFuelLedger-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: MiraFuelLedger-v1.4.0-debug-apk
+          path: app/build/outputs/apk/debug/*.apk

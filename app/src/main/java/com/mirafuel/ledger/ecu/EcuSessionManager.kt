@@ -19,7 +19,9 @@ sealed class EcuStatus {
     data object Initializing : EcuStatus()
     data class Ready(
         val initResult: ElmInitResult,
-        val supportedPids: Set<ObdPid>
+        val supportedPids: Set<ObdPid>,
+        /** Supported Mode 01 PID numbers this app has no decoder for (logged raw for research). */
+        val extraPidNumbers: Set<Int> = emptySet()
     ) : EcuStatus()
     data class CommunicationError(val message: String) : EcuStatus()
 }
@@ -34,6 +36,9 @@ class EcuSessionManager @Inject constructor(
     val ecuStatus: StateFlow<EcuStatus> = _ecuStatus.asStateFlow()
 
     private var activeClient: Elm327Client? = null
+
+    /** Cached Mode 06 monitor IDs for this session (null = not yet probed, empty = unsupported). */
+    var mode06Mids: Set<Int>? = null
 
     suspend fun initializeSession(timeoutMs: Int = 2000, retries: Int = 2): Result<Elm327Client> {
         val transport = bluetoothManager.getActiveTransport()
@@ -72,8 +77,14 @@ class EcuSessionManager @Inject constructor(
             .filterValues { it == SensorAvailabilityStatus.SUPPORTED }
             .keys
 
+        val bitmapBases = setOf(0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0)
+        val extra = discovery.supportedPidNumbers
+            .filter { it !in bitmapBases && ObdPid.fromPidNumber(it) == null }
+            .toSet()
+
         activeClient = client
-        _ecuStatus.value = EcuStatus.Ready(initRes, supportedSet)
+        mode06Mids = null
+        _ecuStatus.value = EcuStatus.Ready(initRes, supportedSet, extra)
         return Result.success(client)
     }
 
@@ -81,6 +92,16 @@ class EcuSessionManager @Inject constructor(
 
     fun reset() {
         activeClient = null
+        mode06Mids = null
         _ecuStatus.value = EcuStatus.Idle
     }
+
+    /** Called when the adapter stops answering mid-session so auto-reconnect can kick in. */
+    fun markConnectionLost(reason: String) {
+        activeClient = null
+        mode06Mids = null
+        _ecuStatus.value = EcuStatus.CommunicationError(reason)
+    }
+
+    fun isReady(): Boolean = _ecuStatus.value is EcuStatus.Ready && activeClient != null
 }

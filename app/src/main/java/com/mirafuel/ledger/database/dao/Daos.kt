@@ -6,6 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
+import com.mirafuel.ledger.database.entity.DriveFeatureEntity
+import com.mirafuel.ledger.database.entity.Mode06ResultEntity
+import com.mirafuel.ledger.database.entity.ServiceRecordEntity
 import com.mirafuel.ledger.database.entity.FillUpRecordEntity
 import com.mirafuel.ledger.database.entity.FuelCalculationEntity
 import com.mirafuel.ledger.database.entity.FuelPriceEntity
@@ -87,6 +90,15 @@ interface SensorReadingDao {
 
     @Query("SELECT * FROM sensor_readings WHERE parsedValue IS NOT NULL ORDER BY timestampMs DESC LIMIT :limit")
     fun observeRecentNumericReadings(limit: Int = 3000): Flow<List<SensorReadingEntity>>
+
+    @Query("SELECT * FROM sensor_readings WHERE tripId = :tripId AND pid IN (:pids) AND parsedValue IS NOT NULL ORDER BY timestampMs ASC")
+    suspend fun getTripSeries(tripId: Long, pids: List<String>): List<SensorReadingEntity>
+
+    @Query("DELETE FROM sensor_readings WHERE timestampMs < :cutoffMs")
+    suspend fun deleteOlderThan(cutoffMs: Long): Int
+
+    @Query("DELETE FROM sensor_readings WHERE tripId = :tripId")
+    suspend fun deleteForTrip(tripId: Long)
 }
 
 @Dao
@@ -103,6 +115,12 @@ interface TripDao {
     @Query("SELECT * FROM trips WHERE id = :tripId")
     suspend fun getById(tripId: Long): TripEntity?
 
+    @Query("SELECT * FROM trips WHERE id = :tripId")
+    fun observeById(tripId: Long): Flow<TripEntity?>
+
+    @Query("SELECT id FROM trips WHERE notes LIKE 'SIM%'")
+    suspend fun getSimulatedTripIds(): List<Long>
+
     @Query("SELECT * FROM trips WHERE startTimestampMs BETWEEN :fromMs AND :toMs ORDER BY startTimestampMs DESC")
     suspend fun getTripsInRange(fromMs: Long, toMs: Long): List<TripEntity>
 
@@ -117,6 +135,12 @@ interface TripDao {
 
     @Query("DELETE FROM trips WHERE id = :tripId")
     suspend fun deleteById(tripId: Long)
+
+    @Query("SELECT COALESCE(SUM(distanceKm), 0) FROM trips WHERE isCompleted = 1 AND startTimestampMs >= :fromMs")
+    fun observeDistanceSince(fromMs: Long): Flow<Double>
+
+    @Query("SELECT COALESCE(SUM(distanceKm), 0) FROM trips WHERE isCompleted = 1 AND startTimestampMs >= :fromMs")
+    suspend fun distanceSince(fromMs: Long): Double
 }
 
 @Dao
@@ -138,6 +162,9 @@ interface TripSegmentDao {
 interface FuelCalculationDao {
     @Insert
     suspend fun insert(calc: FuelCalculationEntity): Long
+
+    @Query("DELETE FROM fuel_calculations WHERE tripId = :tripId")
+    suspend fun deleteForTrip(tripId: Long)
 
     @Query("SELECT * FROM fuel_calculations WHERE tripId = :tripId ORDER BY timestampMs ASC")
     suspend fun getForTrip(tripId: Long): List<FuelCalculationEntity>
@@ -205,4 +232,53 @@ interface MaintenanceSnapshotDao {
 
     @Insert
     suspend fun insert(snapshot: MaintenanceSnapshotEntity): Long
+}
+
+
+@Dao
+interface DriveFeatureDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(features: DriveFeatureEntity): Long
+
+    @Query("SELECT * FROM drive_features ORDER BY timestampMs ASC")
+    fun observeAll(): Flow<List<DriveFeatureEntity>>
+
+    @Query("SELECT * FROM drive_features ORDER BY timestampMs ASC")
+    suspend fun getAll(): List<DriveFeatureEntity>
+
+    @Query("SELECT * FROM drive_features WHERE tripId = :tripId LIMIT 1")
+    suspend fun getForTrip(tripId: Long): DriveFeatureEntity?
+
+    @Query("DELETE FROM drive_features WHERE tripId = :tripId")
+    suspend fun deleteForTrip(tripId: Long)
+}
+
+@Dao
+interface ServiceRecordDao {
+    @Query("SELECT * FROM service_records ORDER BY timestampMs DESC")
+    fun observeAll(): Flow<List<ServiceRecordEntity>>
+
+    @Query("SELECT * FROM service_records ORDER BY timestampMs DESC")
+    suspend fun getAll(): List<ServiceRecordEntity>
+
+    @Insert
+    suspend fun insert(record: ServiceRecordEntity): Long
+
+    @Query("DELETE FROM service_records WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface Mode06Dao {
+    @Insert
+    suspend fun insertAll(results: List<Mode06ResultEntity>)
+
+    @Query("SELECT * FROM mode06_results WHERE timestampMs = (SELECT MAX(timestampMs) FROM mode06_results) ORDER BY mid, tid")
+    fun observeLatest(): Flow<List<Mode06ResultEntity>>
+
+    @Query("SELECT * FROM mode06_results WHERE timestampMs = (SELECT MAX(timestampMs) FROM mode06_results) ORDER BY mid, tid")
+    suspend fun getLatest(): List<Mode06ResultEntity>
+
+    @Query("SELECT * FROM mode06_results WHERE mid = :mid AND tid = :tid ORDER BY timestampMs ASC")
+    suspend fun getHistory(mid: Int, tid: Int): List<Mode06ResultEntity>
 }

@@ -16,55 +16,57 @@ Production-quality native Android application (Kotlin + Jetpack Compose + Room +
 
 ---
 
-## 2. Package Architecture (`com.mirafuel.ledger`)
+## 2. What's new in 1.4.0
 
-- `bluetooth`: Classic SPP (`00001101-...`) and BLE GATT (`FFE0`/`FFF0`/`E7810A71-...`) transports with automatic transport detection and dual-mode fallback.
-- `obd`: `Elm327Client` AT initialization (`ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH1`, `ATSP6` with `ATSP0` fallback), `CanFrameParser` (single-frame + ISO-TP multi-frame), `ObdPidDecoder` (Mode 01 `0100`/`0120`/`0140`/`0160` bitmaps + 20+ PIDs), and `SimulatedElm327Transport` (Dataset A, Dataset B, and Karachi Eco Idle commute).
-- `ecu`: `EcuSessionManager` persisting discovered `SupportedSensorEntity` statuses (`SUPPORTED`, `UNSUPPORTED`, `NOT_TESTED`, `COMMUNICATION_ERROR`, `CURRENTLY_UNAVAILABLE`).
-- `sensors`: `SensorRepository` polling only supported PIDs and persisting raw `SensorReadingEntity` rows.
-- `fuel`: `FuelCalculationEngine` with strict priority:
-  1. `DIRECT_ECU` (PID `015E`) timestamp-based trapezoidal integration
-  2. `MAF_ESTIMATED` (PID `0110`) with `0144` equivalence ratio / open-loop handling & non-double-counted trims
-  3. `MAP_ESTIMATED` (Speed Density for 658 cc 4-stroke using `010B` MAP + `010C` RPM + configurable VE)
-  4. `CALIBRATED_MODEL` applying multi-fill-up calibration factor
-- `gps`: `GpsTracker` + `GpsDistanceFilter` (Haversine distance, accuracy <= 35 m, stationary drift suppression, jump rejection).
-- `trips`: `EcoIdleStateMachine` (distinguishes stationary idle, Eco Idle `RPM=0` auto-stop, signal restart, OBD dropout, and parked engine-off), `TripManager` (crash recovery, edit, split, merge, audit trail), and `TripTrackingService` (Android Foreground Service).
-- `accounting`: `AccountingEngine` & `AccountingRepository` (50/50 Office split, Personal exclusion, historical petrol price per trip, monthly settlement).
-- `calibration`: `CalibrationManager` (full-tank fill-up workflow with minimum sample guard).
-- `reports`: `ReportGenerator` (Daily/Weekly/Monthly summaries, CSV export, and offline OpenXML `.xlsx` export).
-- `database`: `MiraFuelDatabase` (Room SQLite with 11 entities + migration scaffolding).
-- `ui`: Jetpack Compose Material 3 screens (`DashboardScreen`, `TripsScreen`, `FinancialsScreen`, `DiagnosticsScreen`).
+See [CHANGELOG.md](CHANGELOG.md). In short: a build fix and a sensor-mapping fix, **predictive maintenance v2** (per-trip health features from all sensors, cross-trip trends with km/days-to-limit projections, Mode 06 ECU self-tests, service schedule), a 5-tab redesign, a month-by-month ledger with a WhatsApp settlement message, trip details, backup/restore and a much richer simulator.
 
----
+### How predictive maintenance works
 
-## 3. Build & APK Generation Instructions
+1. **Collect.** During a trip every PID the ECU supports is polled in tiers (1 s / 3 s / 10 s), and every raw response is stored.
+2. **Distil.** When the trip ends, `DriveFeatureExtractor` turns the raw log into ~50 condition-normalised features, each measured in one operating state: warm idle, warm cruise, high load, engine off (Eco Idle), cold start. Raw logs can then be pruned; features are kept forever.
+3. **Learn & project.** `HealthTrendAnalyzer` learns *this car's* baseline, smooths with an EWMA, scores 13 components against Mira e:S limits, and fits a robust Theil–Sen trend (Kendall τ for consistency) against km driven to project **km and days until a warning limit**. Logging a service (e.g. throttle-body clean, new battery) resets that part's baseline.
+4. **Fuse.** Mode 06 self-test margins (catalyst, O2, per-cylinder misfire), readiness monitors and DTCs are folded in.
+5. **Explain.** Each component card shows the evidence, a trend chart with limits, and a plain-language next step.
 
-> **Note on Sandbox Environment:** This project was authored in an offline Linux environment without the Android SDK, Gradle distribution, or internet access to Maven/Google repositories, so Gradle compilation and APK packaging must be run on a machine with Android Studio / Android SDK installed.
+| Component | Main signals |
+|---|---|
+| Alternator & charging | Charging V at warm idle / cruise, voltage instability |
+| 12 V battery (Eco Idle) | Engine-off V during Eco Idle stops, restart dip |
+| Cooling | Coolant at cruise (thermostat), peak in traffic (fan), warm-up rate |
+| Spark plugs & ignition | Warm-idle RPM roughness, timing retard under load, Mode 06 misfire counts |
+| Fuel trims & vacuum | LTFT, idle-vs-cruise trim gap (vacuum leak), trim under load (fuel delivery) |
+| Throttle body | Idle throttle opening and load vs baseline (carbon build-up) |
+| O2 sensor / catalyst | Upstream activity and swing, downstream/upstream activity ratio, Mode 06 |
+| Air filter & intake | Full-throttle MAP deficit vs baro, intake heat soak |
+| Engine vacuum, EGR, fuel economy | Warm-idle MAP, EGR error, km/L vs baseline |
 
-### Prerequisites
-- **Android Studio Ladybug (2024.2+)** or newer with **JDK 17**
-- **Android SDK Platform 35** (`compileSdk = 35`, `minSdk = 26`)
+## 3. Package Architecture (`com.mirafuel.ledger`)
 
-### Build Steps
-1. Open `MiraFuelLedger/` in Android Studio (it will download Gradle 8.9 and dependencies automatically).
-2. Run unit tests:
-   ```bash
-   ./gradlew testDebugUnitTest
-   ```
-3. Build Debug APK:
-   ```bash
-   ./gradlew assembleDebug
-   ```
-   Output: `app/build/outputs/apk/debug/app-debug.apk`
-4. Build Release APK (configure your keystore in `app/build.gradle.kts` `signingConfigs` first):
-   ```bash
-   ./gradlew assembleRelease
-   ```
-   Output: `app/build/outputs/apk/release/app-release.apk`
+- `bluetooth`: Classic SPP and BLE GATT transports, `BluetoothAdapterManager`, **`ObdConnectionManager`** (connect, remember adapter, auto-reconnect).
+- `obd`: `Elm327Client` (AT init, PID discovery, Mode 01/03/04/06/07/09/0A), `CanFrameParser` (ISO-TP), `ObdPidDecoder`, **`Mode06Decoder`** (+ readiness), `DtcDecoder`, `SimulatedElm327Transport` (4 scenarios).
+- `ecu`: `EcuSessionManager`.
+- `sensors`: `SensorRepository` (tiered polling, live history buffer, dropout detection), **`PollScheduler`**, `SnapshotMapper`, `LiveSensorSnapshot`.
+- `fuel`: `FuelCalculationEngine` (015E → MAF → speed-density → calibrated).
+- `trips`: `EcoIdleStateMachine`, `TripManager`, `TripTrackingService`.
+- `maintenance`: **`engine/`** (pure, unit-tested: `DriveFeatureExtractor`, `HealthTrendAnalyzer`, `Narratives`, `ServiceSchedule`, `Stats`), `PostTripAnalyzer`, `HealthRepository`, legacy per-trip `PredictiveMaintenanceEngine`.
+- `garage`: odometer + service log. `settings`: `AppSettings`. `backup`: `BackupManager`. `notifications`: `MaintenanceNotifier`.
+- `accounting` / `ledger`: 50/50 engine, monthly settlement, `SettlementText`.
+- `calibration`, `reports`, `database` (Room v3, migration 2→3 keeps all data).
+- `ui`: Compose Material 3 — `DriveScreen`, `TripsScreen`, `TripDetailScreen`, `HealthScreen` (+ `SensorsPanel`), `LedgerScreen`, `GarageScreen`, shared `components`.
 
----
+## 4. Building
 
-## 4. Connecting to Your 2014 Daihatsu Mira e:S
+### GitHub Actions (recommended)
+Push the contents of this folder as the repository root. `.github/workflows/build-apk.yml` runs the unit tests, builds the debug APK, and attaches it as the **MiraFuelLedger-v1.4.0-debug-apk** artifact on the run page. If tests fail, a **unit-test-report** artifact is uploaded instead.
+
+### Locally
+- Android Studio Ladybug (2024.2+) with JDK 17 and SDK Platform 35: open this folder; Studio uses Gradle 8.9 from `gradle/wrapper/gradle-wrapper.properties`.
+- Command line with Gradle 8.9 installed: `gradle testDebugUnitTest assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`.
+- Release: configure a signing config in `app/build.gradle.kts`, then `gradle assembleRelease`.
+
+Upgrading from 1.3.0 keeps all trips, payments and calibration (Room migration 2→3). On first launch the app builds health features from any raw sensor logs you already have.
+
+## 5. Connecting to Your 2014 Daihatsu Mira e:S
 
 1. **Plug in the ELM327 Adapter**: Locate the 16-pin OBD-II port under the driver-side dashboard of your Mira e:S and seat the Bluetooth ELM327 adapter firmly.
 2. **Turn Ignition to ON (or Start Engine)**: Ensure the instrument cluster is powered so the `7E8` ECU responds on the 500 kbaud CAN bus.
@@ -72,18 +74,20 @@ Production-quality native Android application (Kotlin + Jetpack Compose + Room +
 4. **Launch Mira Fuel Ledger**:
    - Grant **Bluetooth**, **Precise Location**, and **Notifications** permissions.
    - Disable battery optimization for **Mira Fuel Ledger** so background GPS + OBD recording is not killed during Karachi commutes.
-   - Open the **OBD/Cal** tab, tap your paired adapter, and wait for `ECU: ISO 15765-4 CAN (11-bit, 500 kbaud) @ 7E8`.
-   - Review the **ECU Sensor Availability** list to see whether your ECU supports `015E` (Direct Fuel Rate) or `0110` (MAF), or falls back to `010B` + `010C` Speed Density.
+   - Open **Garage → Connect**, tap your paired adapter, and wait for **OBD connected** (protocol ISO 15765-4 CAN @ 7E8). The app remembers it and reconnects automatically next time.
+   - Tap **Show sensor list** to see whether your ECU supports `015E` (Direct Fuel Rate) or `0110` (MAF), or falls back to `010B` + `010C` Speed Density.
+   - In **Garage → Service**, set the odometer once and log your last oil change, air filter etc.
 5. **Track a Journey**:
-   - On the **Drive** tab, tap **OFFICE TRIP (50/50 Split)** or **PERSONAL TRIP (100% Mine)**.
+   - On the **Drive** tab, tap **Car pooling** (50/50), **Office (solo)** or **Personal**.
    - During **Eco Idle** stops at traffic signals, the app will display the `ECO IDLE STOP` badge and pause fuel accumulation without ending your trip.
-   - Tap **End Trip** when parked (or let the configurable 5-minute parked timeout close the trip automatically).
+   - Tap **End trip** (or use the notification action), or let the parked timeout (Garage → Settings, default 5 min) close it automatically.
 6. **Calibrate with Real Fill-Ups**:
-   - Fill your tank to full, record the odometer in **OBD/Cal -> Full-Tank Calibration**, drive normally, and refill to full again. After 2+ full-tank fill-ups, the app applies a weighted calibration factor to improve Speed Density / MAF accuracy.
+   - Fill to the auto-cut-off and record it in **Garage → Fuel** (the app fills in the litres it measured since the last full tank). After 2+ full-tank fill-ups the app applies a weighted calibration factor.
 
 ---
 
-## 5. Hardware Testing Limitations
+## 6. Hardware Testing Limitations
 
 - Physical Bluetooth RFCOMM / BLE GATT communication with your specific ELM327 dongle and live 2014 Daihatsu Mira e:S ECU (`7H41M10`) requires on-vehicle testing.
-- Use **Connect Mira e:S Simulator** in the **OBD/Cal** tab to test the full UI, Eco Idle transitions, and Dataset A/B sensor parsing before connecting to the car.
+- Use **Garage → Connect → Simulator** to test everything without the car. **Healthy Karachi commute** drives a realistic stop-go cycle; **Worn car (demo warnings)** shows every predictive-maintenance card in action. Simulator trips are tagged SIM, never mix into your real car's health baseline, and can be deleted in one tap (Garage → Settings).
+- Health scores are early-warning hints derived from OBD-II data, not a mechanic's diagnosis. Thresholds are tuned for the KF-VE engine and may need adjustment after real-world use.

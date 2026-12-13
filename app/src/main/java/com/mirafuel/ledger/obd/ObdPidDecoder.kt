@@ -51,7 +51,13 @@ object ObdPidDecoder {
                     formattedText = "MIL ${if (milOn) "ON" else "OFF"}, DTCs: $dtcCount",
                     unit = "count",
                     ecuAddress = payload.ecuAddress,
-                    extraValues = mapOf("milOn" to if (milOn) 1.0 else 0.0, "dtcCount" to dtcCount.toDouble())
+                    extraValues = mapOf(
+                        "milOn" to if (milOn) 1.0 else 0.0,
+                        "dtcCount" to dtcCount.toDouble(),
+                        "rdyB" to (d.getOrNull(1) ?: 0).toDouble(),
+                        "rdyC" to (d.getOrNull(2) ?: 0).toDouble(),
+                        "rdyD" to (d.getOrNull(3) ?: 0).toDouble()
+                    )
                 )
             }
 

@@ -336,14 +336,23 @@ class PredictiveMaintenanceEngine(
         return EcoEval(finalScore, ecoIdleSavedPkr, stationaryBurnedPkr, hardPedalEvents)
     }
 
+    /** Binary search over readings already sorted by time (was a linear scan per lookup). */
     private fun nearestValue(
         sortedReadings: List<SensorReadingEntity>,
         targetTs: Long,
         maxDeltaMs: Long
     ): Double? {
+        if (sortedReadings.isEmpty()) return null
+        var lo = 0
+        var hi = sortedReadings.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (sortedReadings[mid].timestampMs < targetTs) lo = mid + 1 else hi = mid
+        }
         var best: Double? = null
         var bestDiff = Long.MAX_VALUE
-        for (r in sortedReadings) {
+        for (i in maxOf(0, lo - 2)..minOf(sortedReadings.size - 1, lo + 2)) {
+            val r = sortedReadings[i]
             val v = r.parsedValue ?: continue
             val diff = abs(r.timestampMs - targetTs)
             if (diff <= maxDeltaMs && diff < bestDiff) {

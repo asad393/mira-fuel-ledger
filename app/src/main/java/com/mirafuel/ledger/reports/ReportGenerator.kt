@@ -3,6 +3,7 @@ package com.mirafuel.ledger.reports
 import android.content.Context
 import com.mirafuel.ledger.accounting.AccountingEngine
 import com.mirafuel.ledger.accounting.LedgerSummary
+import com.mirafuel.ledger.database.entity.DriveFeatureEntity
 import com.mirafuel.ledger.database.entity.MaintenanceSnapshotEntity
 import com.mirafuel.ledger.database.entity.SensorReadingEntity
 import com.mirafuel.ledger.database.entity.SupportedSensorEntity
@@ -84,6 +85,80 @@ class ReportGenerator @Inject constructor(
                     "%.2f".format(Locale.US, s.stationaryIdleBurnedPkr),
                     s.hardPedalEvents,
                     csvEscape(s.activeWarnings.replace("\n", " | "))
+                ).joinToString(",")
+            )
+        }
+        file.writeText(sb.toString(), Charsets.UTF_8)
+        return file
+    }
+
+    /** Per-trip health features (one row per trip) for research / spreadsheets. */
+    fun exportDriveFeaturesCsv(features: List<DriveFeatureEntity>): File {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, "mira_trip_health_features.csv")
+        fun v(x: Any?): String = when (x) {
+            null -> ""
+            is Double -> "%.4f".format(Locale.US, x)
+            else -> x.toString()
+        }
+        val sb = StringBuilder()
+        sb.appendLine("id,tripId,timestampMs,odometerKm,distanceKm,durationSec,fuelLitres,kmPerL,sampleCount,warmMinutes,coldStart,idleRpmMean,idleRpmStd,idleMapKpa,idleThrottlePct,idleLoadPct,ltftMean,stftIdleMean,stftCruiseMean,trimIdleTotal,trimCruiseTotal,trimHighLoadTotal,mafSdDivergencePct,timingIdleDeg,timingCruiseDeg,timingHighLoadDeg,o2UpActivity,o2UpAmplitudeV,o2DownActivity,o2DownMeanV,catIndex,coolantMaxC,coolantCruiseC,coolantIdleMaxC,warmupRateCPerMin,minutesAbove105,chargingIdleV,chargingCruiseV,voltageStdRunning,engineOffMinV,restartDipMinV,wotMapDeficitKpa,iatRiseC,egrErrAbsMean,harshAccelCount,harshBrakeCount,overRevSeconds,idlePct,highLoadPct,avgMovingSpeedKmh,maxSpeedKmh,maxRpm,ecoScore")
+        for (f in features) {
+            sb.appendLine(
+                listOf(
+                    v(f.id),
+                    v(f.tripId),
+                    v(f.timestampMs),
+                    v(f.odometerKm),
+                    v(f.distanceKm),
+                    v(f.durationSec),
+                    v(f.fuelLitres),
+                    v(f.kmPerL),
+                    v(f.sampleCount),
+                    v(f.warmMinutes),
+                    v(f.coldStart),
+                    v(f.idleRpmMean),
+                    v(f.idleRpmStd),
+                    v(f.idleMapKpa),
+                    v(f.idleThrottlePct),
+                    v(f.idleLoadPct),
+                    v(f.ltftMean),
+                    v(f.stftIdleMean),
+                    v(f.stftCruiseMean),
+                    v(f.trimIdleTotal),
+                    v(f.trimCruiseTotal),
+                    v(f.trimHighLoadTotal),
+                    v(f.mafSdDivergencePct),
+                    v(f.timingIdleDeg),
+                    v(f.timingCruiseDeg),
+                    v(f.timingHighLoadDeg),
+                    v(f.o2UpActivity),
+                    v(f.o2UpAmplitudeV),
+                    v(f.o2DownActivity),
+                    v(f.o2DownMeanV),
+                    v(f.catIndex),
+                    v(f.coolantMaxC),
+                    v(f.coolantCruiseC),
+                    v(f.coolantIdleMaxC),
+                    v(f.warmupRateCPerMin),
+                    v(f.minutesAbove105),
+                    v(f.chargingIdleV),
+                    v(f.chargingCruiseV),
+                    v(f.voltageStdRunning),
+                    v(f.engineOffMinV),
+                    v(f.restartDipMinV),
+                    v(f.wotMapDeficitKpa),
+                    v(f.iatRiseC),
+                    v(f.egrErrAbsMean),
+                    v(f.harshAccelCount),
+                    v(f.harshBrakeCount),
+                    v(f.overRevSeconds),
+                    v(f.idlePct),
+                    v(f.highLoadPct),
+                    v(f.avgMovingSpeedKmh),
+                    v(f.maxSpeedKmh),
+                    v(f.maxRpm),
+                    v(f.ecoScore)
                 ).joinToString(",")
             )
         }

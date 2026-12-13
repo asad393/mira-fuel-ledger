@@ -1,160 +1,178 @@
 package com.mirafuel.ledger.ui.screens
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mirafuel.ledger.accounting.AccountingEngine
 import com.mirafuel.ledger.database.entity.TripCategory
 import com.mirafuel.ledger.database.entity.TripEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.mirafuel.ledger.maintenance.HealthRepository
+import com.mirafuel.ledger.ui.Fmt
+import com.mirafuel.ledger.ui.components.AppCard
+import com.mirafuel.ledger.ui.components.EmptyState
+import com.mirafuel.ledger.ui.components.ScreenHeader
+import com.mirafuel.ledger.ui.components.Tag
+import com.mirafuel.ledger.ui.components.categoryColor
+import com.mirafuel.ledger.ui.components.categoryShort
+import com.mirafuel.ledger.ui.theme.MiraColors
+import com.mirafuel.ledger.ui.theme.NumberStyle
 
 @Composable
 fun TripsScreen(
     trips: List<TripEntity>,
-    onEditTrip: (Long, TripCategory, Double?, Double?, String) -> Unit,
-    onSplitTrip: (Long, Double, TripCategory) -> Unit,
-    onMergeTrips: (Long, Long, TripCategory) -> Unit
+    mergeSource: TripEntity?,
+    onOpenTrip: (Long) -> Unit,
+    onCancelMerge: () -> Unit,
+    onMergeInto: (TripEntity, TripEntity) -> Unit
 ) {
-    var editingTrip by remember { mutableStateOf<TripEntity?>(null) }
-    var splittingTrip by remember { mutableStateOf<TripEntity?>(null) }
-    var mergeCandidateId by remember { mutableStateOf<Long?>(null) }
-    val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.US) }
-    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    var filter by remember { mutableStateOf<TripCategory?>(null) }
+    val mergeFirst = mergeSource
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Trip History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        if (mergeCandidateId != null) {
-            Text(
-                "Select a second trip to merge with #$mergeCandidateId",
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodySmall
-            )
+    val shown = remember(trips, filter) {
+        trips.filter { it.isCompleted && (filter == null || it.category == filter) }
+    }
+    val summary = remember(shown) { AccountingEngine.calculateSummary(shown) }
+    val grouped = remember(shown) { shown.groupBy { Fmt.dayIndex(it.startTimestampMs) }.toList() }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Spacer(Modifier.height(12.dp))
+            ScreenHeader("Trips", "${shown.size} trips · ${Fmt.km(summary.totalDistanceKm)} · ${Fmt.litres(summary.totalLitres)} · ${Fmt.rs(summary.totalExpensePkr)}")
         }
-        Spacer(Modifier.height(8.dp))
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(trips, key = { it.id }) { trip ->
-                val econ = if (trip.estimatedFuelLitres > 0) trip.distanceKm / trip.estimatedFuelLitres else 0.0
-                val startStr = timeFmt.format(Date(trip.startTimestampMs))
-                val endStr = trip.endTimestampMs?.let { timeFmt.format(Date(it)) } ?: "Active"
-                val catColor = when (trip.category) {
-                    TripCategory.CAR_POOLING -> MaterialTheme.colorScheme.primary
-                    TripCategory.OFFICE_SELF -> MaterialTheme.colorScheme.tertiary
-                    TripCategory.PERSONAL -> MaterialTheme.colorScheme.secondary
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All") })
+                TripCategory.entries.forEach { c ->
+                    FilterChip(selected = filter == c, onClick = { filter = if (filter == c) null else c }, label = { Text(categoryShort(c)) })
                 }
-
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(
-                                "#${trip.id} • ${trip.category.displayName}",
-                                fontWeight = FontWeight.Bold,
-                                color = catColor
-                            )
-                            Text("${dateFmt.format(Date(trip.startTimestampMs))} ($startStr–$endStr)", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Text(
-                            "Dist: ${"%.2f".format(trip.distanceKm)} km • Dur: ${trip.durationSeconds / 60}m • Eco Idle: ${trip.ecoIdleStoppedSeconds}s",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            "Fuel: ${"%.3f".format(trip.estimatedFuelLitres)} L (${"%.1f".format(econ)} km/L) • Rs. ${"%.2f".format(trip.fuelExpensePkr)} @ Rs. ${"%.0f".format(trip.fuelPricePerLitre)}/L",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            "Method: ${trip.calculationMethod.name} • Confidence: ${trip.confidenceLevel.name}" +
-                                if (trip.hasIncompleteData) " • INCOMPLETE DATA" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (trip.hasIncompleteData) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        trip.manualCorrectionNote?.let {
-                            Text("Audit: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { editingTrip = trip }) { Text("Edit") }
-                            TextButton(onClick = { splittingTrip = trip }) { Text("Split") }
-                            TextButton(onClick = {
-                                val first = mergeCandidateId
-                                if (first == null) {
-                                    mergeCandidateId = trip.id
-                                } else if (first != trip.id) {
-                                    onMergeTrips(first, trip.id, trip.category)
-                                    mergeCandidateId = null
-                                } else {
-                                    mergeCandidateId = null
-                                }
-                            }) {
-                                Text(if (mergeCandidateId == trip.id) "Cancel Merge" else "Merge")
-                            }
-                        }
+            }
+        }
+        if (mergeFirst != null) {
+            item {
+                AppCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.MergeType, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tap the trip to merge with the ${Fmt.dateShort(mergeFirst.startTimestampMs)} ${Fmt.time(mergeFirst.startTimestampMs)} trip", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onCancelMerge) { Text("Cancel") }
                     }
                 }
             }
         }
-    }
-
-    editingTrip?.let { trip ->
-        var cat by remember { mutableStateOf(trip.category) }
-        var fuel by remember { mutableStateOf("%.3f".format(trip.estimatedFuelLitres)) }
-        var dist by remember { mutableStateOf("%.2f".format(trip.distanceKm)) }
-        var note by remember { mutableStateOf(trip.manualCorrectionNote ?: "Reclassified / adjusted") }
-        AlertDialog(
-            onDismissRequest = { editingTrip = null },
-            title = { Text("Edit Trip #${trip.id}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TripCategory.entries.forEach { c ->
-                            FilterChip(selected = cat == c, onClick = { cat = c }, label = { Text(c.displayName) })
+        if (shown.isEmpty()) {
+            item {
+                EmptyState(
+                    icon = Icons.Filled.DirectionsCar,
+                    title = if (filter == null) "No trips yet" else "No ${categoryShort(filter!!).lowercase()} trips",
+                    body = "Start a trip from the Drive tab. Each one records distance, fuel and cost, and feeds the health model."
+                )
+            }
+        }
+        grouped.forEach { (_, dayTrips) ->
+            item(key = "h${dayTrips.first().startTimestampMs}") {
+                val dayCost = dayTrips.sumOf { it.fuelExpensePkr }
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp)) {
+                    Text(Fmt.dayHeader(dayTrips.first().startTimestampMs), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text("${Fmt.km(dayTrips.sumOf { it.distanceKm })} · ${Fmt.rs(dayCost)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(dayTrips, key = { it.id }) { trip ->
+                TripRow(
+                    trip = trip,
+                    selectedForMerge = mergeFirst?.id == trip.id,
+                    onClick = {
+                        when {
+                            mergeFirst == null -> onOpenTrip(trip.id)
+                            mergeFirst.id == trip.id -> onCancelMerge()
+                            else -> onMergeInto(mergeFirst, trip)
                         }
                     }
-                    OutlinedTextField(value = fuel, onValueChange = { fuel = it }, label = { Text("Fuel (L)") })
-                    OutlinedTextField(value = dist, onValueChange = { dist = it }, label = { Text("Distance (km)") })
-                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Audit Note") })
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onEditTrip(trip.id, cat, fuel.toDoubleOrNull(), dist.toDoubleOrNull(), note)
-                    editingTrip = null
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { editingTrip = null }) { Text("Cancel") } }
-        )
+                )
+            }
+        }
+        item {
+            Text(
+                "Tip: tap a trip for details, edits, split and delete. Use “Merge” in a trip's details to join two trips.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp)
+            )
+        }
     }
+}
 
-    splittingTrip?.let { trip ->
-        var pct by remember { mutableStateOf("50") }
-        var secondCat by remember { mutableStateOf(TripCategory.PERSONAL) }
-        AlertDialog(
-            onDismissRequest = { splittingTrip = null },
-            title = { Text("Split Trip #${trip.id}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = pct, onValueChange = { pct = it }, label = { Text("First part % (10-90)") })
-                    Text("Second part category:")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TripCategory.entries.forEach { c ->
-                            FilterChip(selected = secondCat == c, onClick = { secondCat = c }, label = { Text(c.displayName) })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val frac = (pct.toDoubleOrNull() ?: 50.0) / 100.0
-                    onSplitTrip(trip.id, frac, secondCat)
-                    splittingTrip = null
-                }) { Text("Split") }
-            },
-            dismissButton = { TextButton(onClick = { splittingTrip = null }) { Text("Cancel") } }
-        )
+@Composable
+private fun TripRow(trip: TripEntity, selectedForMerge: Boolean, onClick: () -> Unit) {
+    val c = categoryColor(trip.category)
+    val kmpl = if (trip.estimatedFuelLitres > 0.02) trip.distanceKm / trip.estimatedFuelLitres else null
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(76.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .then(if (selectedForMerge) Modifier.border(2.dp, MiraColors.Sky, shape) else Modifier)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(5.dp).fillMaxHeight().background(c))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${Fmt.time(trip.startTimestampMs)}–${trip.endTimestampMs?.let { Fmt.time(it) } ?: "…"}",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.width(8.dp))
+                Tag(categoryShort(trip.category), c)
+                if (trip.notes?.startsWith(HealthRepository.SIM_TAG) == true) { Spacer(Modifier.width(4.dp)); Tag("SIM", MiraColors.Violet) }
+                if (trip.hasIncompleteData) { Spacer(Modifier.width(4.dp)); Tag("GAP", MiraColors.Amber) }
+                if (trip.manualCorrectionNote != null) { Spacer(Modifier.width(4.dp)); Tag("EDITED", MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            Text(
+                "${Fmt.km(trip.distanceKm)} · ${Fmt.duration(trip.durationSeconds)} · ${Fmt.kmpl(kmpl)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(end = 14.dp)) {
+            Text(Fmt.rs(trip.fuelExpensePkr), style = MaterialTheme.typography.titleMedium.merge(NumberStyle), fontWeight = FontWeight.Bold)
+            Text(Fmt.litres(trip.estimatedFuelLitres), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

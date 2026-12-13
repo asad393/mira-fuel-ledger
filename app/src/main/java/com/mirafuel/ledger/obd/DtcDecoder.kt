@@ -19,7 +19,9 @@ data class DtcReadResult(
     val confirmed: List<DiagnosticTroubleCode>,
     val pending: List<DiagnosticTroubleCode>,
     val permanent: List<DiagnosticTroubleCode>,
-    val rawResponses: Map<String, String>
+    val rawResponses: Map<String, String>,
+    val readiness: List<ReadinessMonitor> = emptyList(),
+    val readAtMs: Long = System.currentTimeMillis()
 ) {
     val allCodes: List<DiagnosticTroubleCode>
         get() = confirmed + pending + permanent

@@ -22,6 +22,19 @@ class AccountingRepository @Inject constructor(
             AccountingEngine.calculateSummary(trips.filter { it.isCompleted })
         }
 
+    /** Completed trips that started inside the given calendar month (1-12). */
+    fun observeMonthTrips(year: Int, month: Int): Flow<List<com.mirafuel.ledger.database.entity.TripEntity>> {
+        val (start, end) = monthBoundsMs(year, month)
+        return tripDao.observeTripsInRange(start, end).map { list -> list.filter { it.isCompleted } }
+    }
+
+    fun observeMonthSummary(year: Int, month: Int): Flow<LedgerSummary> =
+        observeMonthTrips(year, month).map { AccountingEngine.calculateSummary(it) }
+
+    fun observePriceHistory(): Flow<List<FuelPriceEntity>> = fuelPriceDao.observeHistory()
+
+    suspend fun settlementFor(year: Int, month: Int): MonthlySettlementEntity? = settlementDao.getForMonth(year, month)
+
     fun observeLatestFuelPrice(): Flow<FuelPriceEntity?> = fuelPriceDao.observeLatestPrice()
 
     fun observeSettlements(): Flow<List<MonthlySettlementEntity>> = settlementDao.observeAll()
@@ -71,7 +84,7 @@ class AccountingRepository @Inject constructor(
         return entity
     }
 
-    private fun monthBoundsMs(year: Int, month: Int): Pair<Long, Long> {
+    fun monthBoundsMs(year: Int, month: Int): Pair<Long, Long> {
         val cal = Calendar.getInstance().apply {
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, month - 1)

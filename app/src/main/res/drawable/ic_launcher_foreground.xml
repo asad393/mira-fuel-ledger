@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Gauge arc -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2A3A46"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M34,70 A24,24 0 1,1 74,70" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#00D4AA"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M34,70 A24,24 0 0,1 54,30" />
+    <!-- Fuel drop -->
+    <path
+        android:fillColor="#00D4AA"
+        android:pathData="M54,40C54,40 45,50.5 45,56.5C45,61.5 49,65.5 54,65.5C59,65.5 63,61.5 63,56.5C63,50.5 54,40 54,40Z" />
+    <!-- Needle -->
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M53,57L70,44L71.4,45.6L56,59.6C55,60.4 53.6,60.3 52.8,59.3C52.1,58.4 52.1,57.6 53,57Z" />
+</vector>
