@@ -91,4 +91,25 @@ class ObdParserAndDecoderTest {
         assertTrue(discovery.supportedPidNumbers.contains(0x0C))
         assertTrue(records.any { it.pidCode == "010C" && it.success && it.rawResponse.contains("410C") })
     }
+
+    @Test
+    fun `decode newly discovered Mira eS PIDs 0114 011F 012C 0149 014E`() {
+        val o2 = ObdPidDecoder.decode(CanFrameParser.parseResponse("7E8044114278C>", 0x41, 0x14).let { (it as CanParseResult.Success).payloads.first() })!!
+        assertEquals(0.195, o2.numericValue!!, 0.005)
+        assertEquals("V", o2.unit)
+
+        val runtime = ObdPidDecoder.decode(CanFrameParser.parseResponse("7E804411F0035>", 0x41, 0x1F).let { (it as CanParseResult.Success).payloads.first() })!!
+        assertEquals(53.0, runtime.numericValue!!, 0.1)
+        assertEquals("s", runtime.unit)
+
+        val egr = ObdPidDecoder.decode(CanFrameParser.parseResponse("7E803412C0A>", 0x41, 0x2C).let { (it as CanParseResult.Success).payloads.first() })!!
+        assertEquals(3.92, egr.numericValue!!, 0.1)
+
+        val pedalD = ObdPidDecoder.decode(CanFrameParser.parseResponse("7E803414929>", 0x41, 0x49).let { (it as CanParseResult.Success).payloads.first() })!!
+        assertEquals(16.08, pedalD.numericValue!!, 0.1)
+
+        val timeClr = ObdPidDecoder.decode(CanFrameParser.parseResponse("7E804414E03A1>", 0x41, 0x4E).let { (it as CanParseResult.Success).payloads.first() })!!
+        assertEquals(929.0, timeClr.numericValue!!, 0.1)
+        assertEquals("min", timeClr.unit)
+    }
 }

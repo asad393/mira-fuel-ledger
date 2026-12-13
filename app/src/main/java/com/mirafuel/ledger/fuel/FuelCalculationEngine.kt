@@ -221,7 +221,8 @@ class FuelCalculationEngine(
             FuelSystemLoopState.OPEN_LOOP_INSUFFICIENT_TEMP -> stoichAfr * 0.88 // ~12.9:1 warm-up enrichment
             FuelSystemLoopState.OPEN_LOOP_ENGINE_LOAD_OR_DECEL -> {
                 val load = snapshot.calculatedLoadPct ?: 50.0
-                if (load > 70.0) stoichAfr * 0.85 else stoichAfr
+                val pedal = snapshot.pedalPosPct ?: 0.0
+                if (load > 70.0 || pedal > 70.0) stoichAfr * 0.85 else stoichAfr
             }
             else -> stoichAfr
         }

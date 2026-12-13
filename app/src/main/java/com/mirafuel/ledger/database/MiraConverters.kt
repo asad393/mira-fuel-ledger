@@ -5,6 +5,7 @@ import com.mirafuel.ledger.database.entity.BluetoothTransportType
 import com.mirafuel.ledger.database.entity.ConfidenceLevel
 import com.mirafuel.ledger.database.entity.DataQuality
 import com.mirafuel.ledger.database.entity.FuelCalculationMethod
+import com.mirafuel.ledger.database.entity.HealthStatus
 import com.mirafuel.ledger.database.entity.SegmentType
 import com.mirafuel.ledger.database.entity.SensorAvailabilityStatus
 import com.mirafuel.ledger.database.entity.TripCategory
@@ -33,4 +34,7 @@ class MiraConverters {
 
     @TypeConverter fun fromTransportType(v: BluetoothTransportType): String = v.name
     @TypeConverter fun toTransportType(v: String): BluetoothTransportType = BluetoothTransportType.valueOf(v)
+
+    @TypeConverter fun fromHealthStatus(v: HealthStatus): String = v.name
+    @TypeConverter fun toHealthStatus(v: String): HealthStatus = HealthStatus.valueOf(v)
 }

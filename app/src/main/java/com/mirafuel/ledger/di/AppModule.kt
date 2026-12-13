@@ -5,6 +5,7 @@ import com.mirafuel.ledger.database.MiraFuelDatabase
 import com.mirafuel.ledger.database.dao.CalibrationDao
 import com.mirafuel.ledger.database.dao.FuelCalculationDao
 import com.mirafuel.ledger.database.dao.FuelPriceDao
+import com.mirafuel.ledger.database.dao.MaintenanceSnapshotDao
 import com.mirafuel.ledger.database.dao.MonthlySettlementDao
 import com.mirafuel.ledger.database.dao.ObdAdapterDao
 import com.mirafuel.ledger.database.dao.SensorReadingDao
@@ -38,4 +39,5 @@ object AppModule {
     @Provides fun provideFuelPriceDao(db: MiraFuelDatabase): FuelPriceDao = db.fuelPriceDao()
     @Provides fun provideMonthlySettlementDao(db: MiraFuelDatabase): MonthlySettlementDao = db.monthlySettlementDao()
     @Provides fun provideCalibrationDao(db: MiraFuelDatabase): CalibrationDao = db.calibrationDao()
+    @Provides fun provideMaintenanceSnapshotDao(db: MiraFuelDatabase): MaintenanceSnapshotDao = db.maintenanceSnapshotDao()
 }

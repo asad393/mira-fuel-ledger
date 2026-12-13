@@ -17,6 +17,7 @@ import com.mirafuel.ledger.fuel.FuelCalculationEngine
 import com.mirafuel.ledger.fuel.FuelRateEstimate
 import com.mirafuel.ledger.gps.GpsDistanceFilter
 import com.mirafuel.ledger.gps.GpsPoint
+import com.mirafuel.ledger.maintenance.MaintenanceRepository
 import com.mirafuel.ledger.sensors.LiveSensorSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,7 @@ data class ActiveTripState(
     val confidenceLevel: ConfidenceLevel = ConfidenceLevel.LOW,
     val engineState: EngineOperationalState = EngineOperationalState.STATIONARY_IDLE,
     val ecoIdleStoppedSeconds: Long = 0L,
+    val stationaryIdleSeconds: Long = 0L,
     val hasIncompleteData: Boolean = false,
     val statusMessage: String = "Ready"
 )
@@ -50,7 +52,8 @@ class TripManager @Inject constructor(
     private val segmentDao: TripSegmentDao,
     private val fuelCalcDao: FuelCalculationDao,
     private val fuelPriceDao: FuelPriceDao,
-    private val calibrationDao: CalibrationDao
+    private val calibrationDao: CalibrationDao,
+    private val maintenanceRepository: MaintenanceRepository
 ) {
     private val mutex = Mutex()
     private val fuelEngine = FuelCalculationEngine(displacementCc = 658)
@@ -196,9 +199,9 @@ class TripManager @Inject constructor(
             activeSegmentDist = 0.0
         }
 
-        val ecoDeltaSec = if (transition.state == EngineOperationalState.ECO_IDLE_AUTO_STOP && lastSampleTimestampMs != null) {
-            ((now - (lastSampleTimestampMs ?: now)) / 1000L).coerceIn(0L, 10L)
-        } else 0L
+        val stepSec = if (lastSampleTimestampMs != null) ((now - (lastSampleTimestampMs ?: now)) / 1000L).coerceIn(0L, 10L) else 0L
+        val ecoDeltaSec = if (transition.state == EngineOperationalState.ECO_IDLE_AUTO_STOP) stepSec else 0L
+        val idleDeltaSec = if (transition.state == EngineOperationalState.STATIONARY_IDLE) stepSec else 0L
 
         val cal = calibrationDao.getLatestProfile() ?: CalibrationProfileEntity(version = 1, createdAtMs = now)
         val estimate: FuelRateEstimate? = if (snapshot != null && transition.shouldAccumulateFuel) {
@@ -227,6 +230,15 @@ class TripManager @Inject constructor(
             confidence = estimate.confidence
 
             val prevTs = lastSampleTimestampMs
+            // ECU speed (PID 010D) fallback distance when GPS has been silent > 3s (e.g. underpass/tunnel)
+            val gpsStale = prevGpsPoint == null || (now - (prevGpsPoint?.timestampMs ?: 0L)) > 3500L
+            val ecuSpeed = snapshot?.speedKmh
+            var ecuFallbackDistKm = 0.0
+            if (gpsStale && ecuSpeed != null && ecuSpeed > 1.0 && prevTs != null && now > prevTs) {
+                val dtHours = ((now - prevTs) / 1000.0).coerceAtMost(10.0) / 3600.0
+                ecuFallbackDistKm = ecuSpeed * dtHours
+                activeSegmentDist += ecuFallbackDistKm
+            }
             if (prevTs != null && now > prevTs) {
                 val step = fuelEngine.integrateStep(lastFuelRateLph, estimate, prevTs, now)
                 if (step.gapRejected) {
@@ -253,6 +265,7 @@ class TripManager @Inject constructor(
         }
 
         _activeState.value = state.copy(
+            distanceKm = state.distanceKm + ecuFallbackDistKm,
             durationSeconds = (now - state.startTimestampMs) / 1000L,
             fuelConsumedLitres = state.fuelConsumedLitres + fuelAdded,
             currentFuelRateLph = currRate,
@@ -260,6 +273,7 @@ class TripManager @Inject constructor(
             confidenceLevel = confidence,
             engineState = transition.state,
             ecoIdleStoppedSeconds = state.ecoIdleStoppedSeconds + ecoDeltaSec,
+            stationaryIdleSeconds = state.stationaryIdleSeconds + idleDeltaSec,
             hasIncompleteData = incomplete,
             statusMessage = transition.reason
         )
@@ -290,6 +304,7 @@ class TripManager @Inject constructor(
             distanceKm = state.distanceKm,
             durationSeconds = durationSec,
             ecoIdleStoppedSeconds = state.ecoIdleStoppedSeconds,
+            stationaryIdleSeconds = state.stationaryIdleSeconds,
             estimatedFuelLitres = state.fuelConsumedLitres,
             calculationMethod = state.calculationMethod,
             fuelExpensePkr = expense,
@@ -304,6 +319,7 @@ class TripManager @Inject constructor(
             notes = reason ?: existing.notes
         )
         tripDao.update(completed)
+        try { maintenanceRepository.evaluateAndSaveForTrip(tripId) } catch (_: Exception) {}
 
         _activeState.value = ActiveTripState(statusMessage = "Trip saved")
         prevGpsPoint = null

@@ -10,6 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mirafuel.ledger.database.dao.CalibrationDao
 import com.mirafuel.ledger.database.dao.FuelCalculationDao
 import com.mirafuel.ledger.database.dao.FuelPriceDao
+import com.mirafuel.ledger.database.dao.MaintenanceSnapshotDao
 import com.mirafuel.ledger.database.dao.MonthlySettlementDao
 import com.mirafuel.ledger.database.dao.ObdAdapterDao
 import com.mirafuel.ledger.database.dao.SensorReadingDao
@@ -21,6 +22,7 @@ import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
 import com.mirafuel.ledger.database.entity.FillUpRecordEntity
 import com.mirafuel.ledger.database.entity.FuelCalculationEntity
 import com.mirafuel.ledger.database.entity.FuelPriceEntity
+import com.mirafuel.ledger.database.entity.MaintenanceSnapshotEntity
 import com.mirafuel.ledger.database.entity.MonthlySettlementEntity
 import com.mirafuel.ledger.database.entity.OBDAdapterEntity
 import com.mirafuel.ledger.database.entity.SensorReadingEntity
@@ -44,9 +46,10 @@ import kotlinx.coroutines.launch
         FuelPriceEntity::class,
         MonthlySettlementEntity::class,
         CalibrationProfileEntity::class,
-        FillUpRecordEntity::class
+        FillUpRecordEntity::class,
+        MaintenanceSnapshotEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(MiraConverters::class)
@@ -61,6 +64,7 @@ abstract class MiraFuelDatabase : RoomDatabase() {
     abstract fun fuelPriceDao(): FuelPriceDao
     abstract fun monthlySettlementDao(): MonthlySettlementDao
     abstract fun calibrationDao(): CalibrationDao
+    abstract fun maintenanceSnapshotDao(): MaintenanceSnapshotDao
 
     companion object {
         const val DATABASE_NAME = "mira_fuel_ledger.db"
@@ -71,7 +75,38 @@ abstract class MiraFuelDatabase : RoomDatabase() {
          */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Reserved for future non-destructive schema additions
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS maintenance_snapshots (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        tripId INTEGER,
+                        timestampMs INTEGER NOT NULL,
+                        overallHealthScore INTEGER NOT NULL,
+                        overallStatus TEXT NOT NULL,
+                        mafVsSdDivergencePct REAL,
+                        avgLtftPct REAL,
+                        mafVacuumStatus TEXT NOT NULL,
+                        o2UpstreamAmpV REAL,
+                        o2DownstreamAmpV REAL,
+                        catEfficiencyRatio REAL,
+                        catO2Status TEXT NOT NULL,
+                        avgEgrErrorPct REAL,
+                        peakEgrErrorPct REAL,
+                        egrStatus TEXT NOT NULL,
+                        minRestartVoltageV REAL,
+                        avgChargingVoltageV REAL,
+                        batteryAlternatorStatus TEXT NOT NULL,
+                        ecoDrivingScore INTEGER NOT NULL,
+                        ecoIdleSavedPkr REAL NOT NULL,
+                        stationaryIdleBurnedPkr REAL NOT NULL,
+                        hardPedalEvents INTEGER NOT NULL,
+                        activeWarnings TEXT NOT NULL,
+                        summaryNote TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_snapshots_timestampMs ON maintenance_snapshots(timestampMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_maintenance_snapshots_tripId ON maintenance_snapshots(tripId)")
             }
         }
 
@@ -90,6 +125,7 @@ abstract class MiraFuelDatabase : RoomDatabase() {
                         }
                     }
                 })
+                .addMigrations(MIGRATION_1_2)
                 .build()
             return instance
         }

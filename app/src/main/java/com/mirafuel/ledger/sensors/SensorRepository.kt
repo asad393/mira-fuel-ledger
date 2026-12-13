@@ -35,6 +35,12 @@ data class LiveSensorSnapshot(
     val commandedEqRatio: Double? = null,
     val moduleVoltageV: Double? = null,
     val throttlePosPct: Double? = null,
+    val pedalPosPct: Double? = null,
+    val o2B1S1Volts: Double? = null,
+    val o2B1S2Volts: Double? = null,
+    val timingAdvanceDeg: Double? = null,
+    val commandedEgrPct: Double? = null,
+    val egrErrorPct: Double? = null,
     val fuelSystemLoop: FuelSystemLoopState = FuelSystemLoopState.UNKNOWN,
     val milOn: Boolean = false,
     val dtcCount: Int = 0,
@@ -78,7 +84,13 @@ class SensorRepository @Inject constructor(
             ObdPid.FUEL_SYSTEM_STATUS,
             ObdPid.ENGINE_LOAD,
             ObdPid.CONTROL_MODULE_VOLTAGE,
-            ObdPid.BARO_PRESSURE
+            ObdPid.BARO_PRESSURE,
+            ObdPid.ACCEL_PEDAL_D,
+            ObdPid.O2_B1S1_V,
+            ObdPid.O2_B1S2_V,
+            ObdPid.TIMING_ADVANCE,
+            ObdPid.COMMANDED_EGR,
+            ObdPid.EGR_ERROR
         ).filter { supported.contains(it) }
 
         val readingsToSave = mutableListOf<SensorReadingEntity>()
@@ -134,6 +146,9 @@ class SensorRepository @Inject constructor(
     }
 
     fun observeLoggedReadingsCount(): Flow<Int> = sensorReadingDao.observeTotalCount()
+
+    fun observeRecentNumericReadings(limit: Int = 3000): Flow<List<SensorReadingEntity>> =
+        sensorReadingDao.observeRecentNumericReadings(limit)
 
     suspend fun getLoggedReadings(limit: Int = 50000): List<SensorReadingEntity> =
         sensorReadingDao.getAllReadings(limit)
@@ -244,6 +259,12 @@ class SensorRepository @Inject constructor(
             ObdPid.COMMANDED_EQ_RATIO -> snap.copy(commandedEqRatio = value)
             ObdPid.CONTROL_MODULE_VOLTAGE -> snap.copy(moduleVoltageV = value)
             ObdPid.THROTTLE_POS -> snap.copy(throttlePosPct = value)
+            ObdPid.ACCEL_PEDAL_D -> snap.copy(pedalPosPct = value)
+            ObdPid.O2_B1S1_V -> snap.copy(o2B1S1Volts = value)
+            ObdPid.O2_B1S2_V -> snap.copy(o2B1S2Volts = value)
+            ObdPid.TIMING_ADVANCE -> snap.copy(timingAdvanceDeg = value)
+            ObdPid.COMMANDED_EGR -> snap.copy(commandedEgrPct = value)
+            ObdPid.EGR_ERROR -> snap.copy(egrErrorPct = value)
             ObdPid.FUEL_SYSTEM_STATUS -> {
                 val loop = when (value?.toInt()) {
                     1 -> FuelSystemLoopState.OPEN_LOOP_INSUFFICIENT_TEMP

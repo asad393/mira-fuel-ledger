@@ -20,10 +20,6 @@ enum class FuelSystemLoopState {
 
 object ObdPidDecoder {
 
-    /**
-     * Decodes a 4-byte supported-PID bitmap (0100, 0120, 0140, 0160, etc.).
-     * Bit 31 (MSB of byte A) corresponds to basePid + 1; Bit 0 (LSB of byte D) corresponds to basePid + 32.
-     */
     fun decodeSupportedPidBitmap(basePid: Int, dataBytes: List<Int>): Set<Int> {
         if (dataBytes.size < 4) return emptySet()
         val supported = mutableSetOf<Int>()
@@ -87,7 +83,9 @@ object ObdPidDecoder {
                 )
             }
 
-            ObdPid.ENGINE_LOAD -> {
+            ObdPid.ENGINE_LOAD, ObdPid.THROTTLE_POS, ObdPid.REL_THROTTLE_POS, ObdPid.FUEL_TANK_LEVEL,
+            ObdPid.COMMANDED_EGR, ObdPid.EVAP_PURGE, ObdPid.ABS_THROTTLE_POS_B,
+            ObdPid.ACCEL_PEDAL_D, ObdPid.ACCEL_PEDAL_E, ObdPid.CMD_THROTTLE_ACTUATOR -> {
                 if (d.isEmpty()) return null
                 val pct = (d[0] * 100.0) / 255.0
                 DecodedPidValue(pid, pct, "%.2f%%".format(pct), "%", payload.ecuAddress)
@@ -99,7 +97,7 @@ object ObdPidDecoder {
                 DecodedPidValue(pid, tempC, "%.0f °C".format(tempC), "°C", payload.ecuAddress)
             }
 
-            ObdPid.STFT_B1, ObdPid.LTFT_B1 -> {
+            ObdPid.STFT_B1, ObdPid.LTFT_B1, ObdPid.EGR_ERROR -> {
                 if (d.isEmpty()) return null
                 val pct = ((d[0] - 128) * 100.0) / 128.0
                 DecodedPidValue(pid, pct, "%+.2f%%".format(pct), "%", payload.ecuAddress)
@@ -135,16 +133,47 @@ object ObdPidDecoder {
                 DecodedPidValue(pid, gPerSec, "%.2f g/s".format(gPerSec), "g/s", payload.ecuAddress)
             }
 
-            ObdPid.THROTTLE_POS, ObdPid.REL_THROTTLE_POS, ObdPid.FUEL_TANK_LEVEL -> {
-                if (d.isEmpty()) return null
-                val pct = (d[0] * 100.0) / 255.0
-                DecodedPidValue(pid, pct, "%.1f%%".format(pct), "%", payload.ecuAddress)
+            ObdPid.O2_B1S1_V, ObdPid.O2_B1S2_V -> {
+                if (d.size < 2) return null
+                val volts = d[0] / 200.0
+                val trim = ((d[1] - 128) * 100.0) / 128.0
+                DecodedPidValue(
+                    pid,
+                    volts,
+                    "%.3f V (%+.1f%%)".format(volts, trim),
+                    "V",
+                    payload.ecuAddress,
+                    extraValues = mapOf("stftPct" to trim)
+                )
             }
 
-            ObdPid.DIST_SINCE_CLR, ObdPid.DIST_WITH_MIL, ObdPid.RUN_TIME_SINCE_START -> {
+            ObdPid.RUN_TIME_SINCE_START -> {
+                if (d.size < 2) return null
+                val sec = ((256 * d[0]) + d[1]).toDouble()
+                DecodedPidValue(pid, sec, "%.0f s".format(sec), "s", payload.ecuAddress)
+            }
+
+            ObdPid.DIST_SINCE_CLR, ObdPid.DIST_WITH_MIL -> {
                 if (d.size < 2) return null
                 val km = ((256 * d[0]) + d[1]).toDouble()
                 DecodedPidValue(pid, km, "%.0f km".format(km), "km", payload.ecuAddress)
+            }
+
+            ObdPid.TIME_RUN_WITH_MIL, ObdPid.TIME_SINCE_DTC_CLR -> {
+                if (d.size < 2) return null
+                val mins = ((256 * d[0]) + d[1]).toDouble()
+                DecodedPidValue(pid, mins, "%.0f min".format(mins), "min", payload.ecuAddress)
+            }
+
+            ObdPid.MAX_MAF_RATE -> {
+                if (d.isEmpty()) return null
+                val gps = d[0] * 10.0
+                DecodedPidValue(pid, gps, "%.0f g/s".format(gps), "g/s", payload.ecuAddress)
+            }
+
+            ObdPid.MAX_VAL_EQ_O2_MAP -> {
+                if (d.isEmpty()) return null
+                DecodedPidValue(pid, d[0].toDouble(), "0x%02X".format(d[0]), "raw", payload.ecuAddress)
             }
 
             ObdPid.O2_S1_EQ_V, ObdPid.O2_S2_EQ_V, ObdPid.O2_S3_EQ_V, ObdPid.O2_S4_EQ_V,

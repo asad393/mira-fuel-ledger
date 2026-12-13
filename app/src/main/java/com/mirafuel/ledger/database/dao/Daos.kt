@@ -9,6 +9,7 @@ import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
 import com.mirafuel.ledger.database.entity.FillUpRecordEntity
 import com.mirafuel.ledger.database.entity.FuelCalculationEntity
 import com.mirafuel.ledger.database.entity.FuelPriceEntity
+import com.mirafuel.ledger.database.entity.MaintenanceSnapshotEntity
 import com.mirafuel.ledger.database.entity.MonthlySettlementEntity
 import com.mirafuel.ledger.database.entity.OBDAdapterEntity
 import com.mirafuel.ledger.database.entity.SensorReadingEntity
@@ -83,6 +84,9 @@ interface SensorReadingDao {
 
     @Query("SELECT COUNT(*) FROM sensor_readings")
     fun observeTotalCount(): Flow<Int>
+
+    @Query("SELECT * FROM sensor_readings WHERE parsedValue IS NOT NULL ORDER BY timestampMs DESC LIMIT :limit")
+    fun observeRecentNumericReadings(limit: Int = 3000): Flow<List<SensorReadingEntity>>
 }
 
 @Dao
@@ -188,4 +192,17 @@ interface CalibrationDao {
 
     @Update
     suspend fun updateFillUp(record: FillUpRecordEntity)
+}
+
+
+@Dao
+interface MaintenanceSnapshotDao {
+    @Query("SELECT * FROM maintenance_snapshots ORDER BY timestampMs DESC")
+    fun observeAll(): Flow<List<MaintenanceSnapshotEntity>>
+
+    @Query("SELECT * FROM maintenance_snapshots ORDER BY timestampMs DESC")
+    suspend fun getAll(): List<MaintenanceSnapshotEntity>
+
+    @Insert
+    suspend fun insert(snapshot: MaintenanceSnapshotEntity): Long
 }

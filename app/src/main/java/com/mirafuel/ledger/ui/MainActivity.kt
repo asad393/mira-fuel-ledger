@@ -12,6 +12,8 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -19,6 +21,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.mirafuel.ledger.ui.screens.DashboardScreen
 import com.mirafuel.ledger.ui.screens.DiagnosticsScreen
 import com.mirafuel.ledger.ui.screens.FinancialsScreen
+import com.mirafuel.ledger.ui.screens.PredictiveMaintenanceScreen
+import com.mirafuel.ledger.ui.screens.SensorsDataScreen
 import com.mirafuel.ledger.ui.screens.TripsScreen
 import com.mirafuel.ledger.ui.theme.MiraFuelTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -72,7 +76,9 @@ fun MiraFuelRoot(viewModel: MainViewModel = hiltViewModel()) {
     val supportedSensors by viewModel.supportedSensors.collectAsState()
     val probedSensors by viewModel.probedSensors.collectAsState()
     val loggedReadingsCount by viewModel.loggedReadingsCount.collectAsState()
+    val recentReadings by viewModel.recentReadings.collectAsState()
     val dtcResult by viewModel.dtcResult.collectAsState()
+    val maintenanceSnapshots by viewModel.maintenanceSnapshots.collectAsState()
     val calProfile by viewModel.calibrationProfile.collectAsState()
     val fillUps by viewModel.fillUps.collectAsState()
     val banner by viewModel.statusBanner.collectAsState()
@@ -104,14 +110,26 @@ fun MiraFuelRoot(viewModel: MainViewModel = hiltViewModel()) {
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Ledger") },
-                    label = { Text("50/50") }
+                    icon = { Icon(Icons.Default.ShowChart, contentDescription = "Sensors Data") },
+                    label = { Text("Sensors") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Ledger") },
+                    label = { Text("50/50") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.Build, contentDescription = "OBD") },
                     label = { Text("OBD/Cal") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 5,
+                    onClick = { selectedTab = 5 },
+                    icon = { Icon(Icons.Default.HealthAndSafety, contentDescription = "Predictive Maintenance") },
+                    label = { Text("Maint.") }
                 )
             }
         }
@@ -136,7 +154,11 @@ fun MiraFuelRoot(viewModel: MainViewModel = hiltViewModel()) {
                     onSplitTrip = viewModel::splitTrip,
                     onMergeTrips = viewModel::mergeTrips
                 )
-                2 -> FinancialsScreen(
+                2 -> SensorsDataScreen(
+                    recentReadings = recentReadings,
+                    onPollAllSensorsNow = viewModel::runFullSensorDiscovery
+                )
+                3 -> FinancialsScreen(
                     summary = summary,
                     currentPetrolPricePkr = latestPrice?.pricePerLitrePkr ?: 300.0,
                     settlements = settlements,
@@ -145,7 +167,7 @@ fun MiraFuelRoot(viewModel: MainViewModel = hiltViewModel()) {
                     buildReport = viewModel::buildReport,
                     onExportReport = viewModel::exportAndShareReport
                 )
-                3 -> DiagnosticsScreen(
+                4 -> DiagnosticsScreen(
                     pairedAdapters = pairedAdapters,
                     supportedSensors = supportedSensors,
                     probedSensors = probedSensors,
@@ -161,6 +183,11 @@ fun MiraFuelRoot(viewModel: MainViewModel = hiltViewModel()) {
                     onExportRawSensorLog = viewModel::exportRawSensorLog,
                     onReadDtcs = viewModel::readDtcs,
                     onRecordFillUp = viewModel::recordFillUp
+                )
+                5 -> PredictiveMaintenanceScreen(
+                    snapshots = maintenanceSnapshots,
+                    onAnalyzeNow = viewModel::analyzeMaintenanceNow,
+                    onExportMaintenanceCsv = viewModel::exportMaintenanceCsv
                 )
             }
         }

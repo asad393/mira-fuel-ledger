@@ -277,3 +277,47 @@ data class FillUpRecordEntity(
     val includedInCalibration: Boolean = false,
     val notes: String? = null
 )
+
+
+enum class HealthStatus {
+    HEALTHY,
+    WATCH,
+    WARNING,
+    INSUFFICIENT_DATA
+}
+
+@Entity(
+    tableName = "maintenance_snapshots",
+    indices = [Index(value = ["timestampMs"]), Index(value = ["tripId"])]
+)
+data class MaintenanceSnapshotEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long? = null,
+    val timestampMs: Long,
+    val overallHealthScore: Int,
+    val overallStatus: HealthStatus,
+    // 1. Vacuum Leak & Dirty MAF
+    val mafVsSdDivergencePct: Double?,
+    val avgLtftPct: Double?,
+    val mafVacuumStatus: HealthStatus,
+    // 2. Catalytic Converter & O2
+    val o2UpstreamAmpV: Double?,
+    val o2DownstreamAmpV: Double?,
+    val catEfficiencyRatio: Double?,
+    val catO2Status: HealthStatus,
+    // 3. EGR Sticking
+    val avgEgrErrorPct: Double?,
+    val peakEgrErrorPct: Double?,
+    val egrStatus: HealthStatus,
+    // 4. Eco Idle Battery & Alternator
+    val minRestartVoltageV: Double?,
+    val avgChargingVoltageV: Double?,
+    val batteryAlternatorStatus: HealthStatus,
+    // 5. Karachi Eco-Driving & Rupee Savings
+    val ecoDrivingScore: Int,
+    val ecoIdleSavedPkr: Double,
+    val stationaryIdleBurnedPkr: Double,
+    val hardPedalEvents: Int,
+    val activeWarnings: String,
+    val summaryNote: String
+)

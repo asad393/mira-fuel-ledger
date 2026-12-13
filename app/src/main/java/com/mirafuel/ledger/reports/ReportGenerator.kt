@@ -3,6 +3,7 @@ package com.mirafuel.ledger.reports
 import android.content.Context
 import com.mirafuel.ledger.accounting.AccountingEngine
 import com.mirafuel.ledger.accounting.LedgerSummary
+import com.mirafuel.ledger.database.entity.MaintenanceSnapshotEntity
 import com.mirafuel.ledger.database.entity.SensorReadingEntity
 import com.mirafuel.ledger.database.entity.SupportedSensorEntity
 import com.mirafuel.ledger.database.entity.TripEntity
@@ -50,6 +51,44 @@ class ReportGenerator @Inject constructor(
         val summary = AccountingEngine.calculateSummary(filtered)
         val avgKmPerL = if (summary.totalLitres > 0.0) summary.totalDistanceKm / summary.totalLitres else 0.0
         return GeneratedReport(period, summary, filtered, avgKmPerL)
+    }
+
+    fun exportMaintenanceCsv(snapshots: List<MaintenanceSnapshotEntity>): File {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, "mira_predictive_maintenance_log.csv")
+        val sb = StringBuilder()
+        sb.appendLine("Snapshot ID,ISO Timestamp,Trip ID,Health Score,Overall Status,MAF vs SD (%),Avg LTFT (%),MAF/Vacuum Status,O2 Up Amp (V),O2 Down Amp (V),Cat Eff Ratio,Cat/O2 Status,EGR Avg Err (%),EGR Peak Err (%),EGR Status,Min Restart (V),Avg Charging (V),Battery/Alt Status,Eco Score,Eco Idle Saved (PKR),Idle Burned (PKR),Hard Pedal Events,Warnings")
+        for (s in snapshots) {
+            sb.appendLine(
+                listOf(
+                    s.id,
+                    isoFmt.format(Date(s.timestampMs)),
+                    s.tripId ?: "ON_DEMAND",
+                    s.overallHealthScore,
+                    s.overallStatus.name,
+                    s.mafVsSdDivergencePct?.let { "%.2f".format(Locale.US, it) } ?: "",
+                    s.avgLtftPct?.let { "%.2f".format(Locale.US, it) } ?: "",
+                    s.mafVacuumStatus.name,
+                    s.o2UpstreamAmpV?.let { "%.3f".format(Locale.US, it) } ?: "",
+                    s.o2DownstreamAmpV?.let { "%.3f".format(Locale.US, it) } ?: "",
+                    s.catEfficiencyRatio?.let { "%.2f".format(Locale.US, it) } ?: "",
+                    s.catO2Status.name,
+                    s.avgEgrErrorPct?.let { "%.2f".format(Locale.US, it) } ?: "",
+                    s.peakEgrErrorPct?.let { "%.2f".format(Locale.US, it) } ?: "",
+                    s.egrStatus.name,
+                    s.minRestartVoltageV?.let { "%.2f".format(Locale.US, it) } ?: "",
+                    s.avgChargingVoltageV?.let { "%.2f".format(Locale.US, it) } ?: "",
+                    s.batteryAlternatorStatus.name,
+                    s.ecoDrivingScore,
+                    "%.2f".format(Locale.US, s.ecoIdleSavedPkr),
+                    "%.2f".format(Locale.US, s.stationaryIdleBurnedPkr),
+                    s.hardPedalEvents,
+                    csvEscape(s.activeWarnings.replace("\n", " | "))
+                ).joinToString(",")
+            )
+        }
+        file.writeText(sb.toString(), Charsets.UTF_8)
+        return file
     }
 
     fun exportRawSensorLogCsv(

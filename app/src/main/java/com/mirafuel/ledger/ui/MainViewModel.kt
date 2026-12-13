@@ -17,11 +17,14 @@ import com.mirafuel.ledger.database.dao.VehicleDao
 import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
 import com.mirafuel.ledger.database.entity.FillUpRecordEntity
 import com.mirafuel.ledger.database.entity.MonthlySettlementEntity
+import com.mirafuel.ledger.database.entity.SensorReadingEntity
 import com.mirafuel.ledger.database.entity.SupportedSensorEntity
 import com.mirafuel.ledger.database.entity.TripCategory
 import com.mirafuel.ledger.database.entity.TripEntity
 import com.mirafuel.ledger.database.entity.VehicleEntity
+import com.mirafuel.ledger.database.entity.MaintenanceSnapshotEntity
 import com.mirafuel.ledger.ecu.EcuSessionManager
+import com.mirafuel.ledger.maintenance.MaintenanceRepository
 import com.mirafuel.ledger.ecu.EcuStatus
 import com.mirafuel.ledger.obd.DtcReadResult
 import com.mirafuel.ledger.obd.ProbedSensorRecord
@@ -56,6 +59,7 @@ class MainViewModel @Inject constructor(
     private val accountingRepository: AccountingRepository,
     private val calibrationManager: CalibrationManager,
     private val reportGenerator: ReportGenerator,
+    private val maintenanceRepository: MaintenanceRepository,
     private val tripDao: TripDao,
     private val supportedSensorDao: SupportedSensorDao,
     private val vehicleDao: VehicleDao
@@ -88,10 +92,16 @@ class MainViewModel @Inject constructor(
     val loggedReadingsCount: StateFlow<Int> = sensorRepository.observeLoggedReadingsCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    val recentReadings: StateFlow<List<SensorReadingEntity>> = sensorRepository.observeRecentNumericReadings()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val calibrationProfile: StateFlow<CalibrationProfileEntity?> = calibrationManager.observeLatestProfile()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val fillUps: StateFlow<List<FillUpRecordEntity>> = calibrationManager.observeFillUps()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val maintenanceSnapshots: StateFlow<List<MaintenanceSnapshotEntity>> = maintenanceRepository.observeSnapshots()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeVehicle: StateFlow<VehicleEntity?> = vehicleDao.observeActiveVehicle()
@@ -182,6 +192,25 @@ class MainViewModel @Inject constructor(
             }
             val file = reportGenerator.exportRawSensorLogCsv(readings, supportedSensors.value)
             shareFile(file, "text/csv", "Export ELM327 Sensor Research Log")
+        }
+    }
+
+    fun analyzeMaintenanceNow() {
+        viewModelScope.launch {
+            val snap = maintenanceRepository.evaluateAndSaveFromRecentReadings()
+            _statusBanner.value = "Health Score: ${snap.overallHealthScore}/100 (${snap.overallStatus.name})"
+        }
+    }
+
+    fun exportMaintenanceCsv() {
+        viewModelScope.launch {
+            val list = maintenanceRepository.getAllSnapshots()
+            if (list.isEmpty()) {
+                _statusBanner.value = "No maintenance snapshots yet. Tap Analyze Data Now first."
+                return@launch
+            }
+            val file = reportGenerator.exportMaintenanceCsv(list)
+            shareFile(file, "text/csv", "Export Predictive Maintenance Log")
         }
     }
 
