@@ -56,6 +56,7 @@ Production-quality native Android application (Kotlin + Jetpack Compose + Room +
    ./gradlew assembleDebug
    ```
    Output: `app/build/outputs/apk/debug/app-debug.apk`
+   The GitHub Actions APK is also a debug build. Android only allows an in-place update when the signing certificate matches the installed app; debug signing keys are not guaranteed to persist across hosted runners. For reliable upgrades, sign every build with the same private release keystore. If the original signing key is unavailable, Android requires uninstalling the old app before installing a differently signed APK.
 4. Build Release APK (configure your keystore in `app/build.gradle.kts` `signingConfigs` first):
    ```bash
    ./gradlew assembleRelease
