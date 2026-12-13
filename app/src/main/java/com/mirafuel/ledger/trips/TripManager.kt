@@ -213,6 +213,7 @@ class TripManager @Inject constructor(
         var confidence = state.confidenceLevel
         var incomplete = state.hasIncompleteData
         var currRate = 0.0
+        var ecuFallbackDistKm = 0.0
 
         if (transition.state == EngineOperationalState.ECO_IDLE_AUTO_STOP ||
             transition.state == EngineOperationalState.PARKED_ENGINE_OFF
@@ -233,7 +234,6 @@ class TripManager @Inject constructor(
             // ECU speed (PID 010D) fallback distance when GPS has been silent > 3s (e.g. underpass/tunnel)
             val gpsStale = prevGpsPoint == null || (now - (prevGpsPoint?.timestampMs ?: 0L)) > 3500L
             val ecuSpeed = snapshot?.speedKmh
-            var ecuFallbackDistKm = 0.0
             if (gpsStale && ecuSpeed != null && ecuSpeed > 1.0 && prevTs != null && now > prevTs) {
                 val dtHours = ((now - prevTs) / 1000.0).coerceAtMost(10.0) / 3600.0
                 ecuFallbackDistKm = ecuSpeed * dtHours
