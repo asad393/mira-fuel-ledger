@@ -43,14 +43,19 @@ fun TripsScreen(
                 val econ = if (trip.estimatedFuelLitres > 0) trip.distanceKm / trip.estimatedFuelLitres else 0.0
                 val startStr = timeFmt.format(Date(trip.startTimestampMs))
                 val endStr = trip.endTimestampMs?.let { timeFmt.format(Date(it)) } ?: "Active"
+                val catColor = when (trip.category) {
+                    TripCategory.CAR_POOLING -> MaterialTheme.colorScheme.primary
+                    TripCategory.OFFICE_SELF -> MaterialTheme.colorScheme.tertiary
+                    TripCategory.PERSONAL -> MaterialTheme.colorScheme.secondary
+                }
 
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
-                                "#${trip.id} • ${trip.category.name}",
+                                "#${trip.id} • ${trip.category.displayName}",
                                 fontWeight = FontWeight.Bold,
-                                color = if (trip.category == TripCategory.OFFICE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                                color = catColor
                             )
                             Text("${dateFmt.format(Date(trip.startTimestampMs))} ($startStr–$endStr)", style = MaterialTheme.typography.bodySmall)
                         }
@@ -105,9 +110,10 @@ fun TripsScreen(
             title = { Text("Edit Trip #${trip.id}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = cat == TripCategory.OFFICE, onClick = { cat = TripCategory.OFFICE }, label = { Text("OFFICE") })
-                        FilterChip(selected = cat == TripCategory.PERSONAL, onClick = { cat = TripCategory.PERSONAL }, label = { Text("PERSONAL") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TripCategory.entries.forEach { c ->
+                            FilterChip(selected = cat == c, onClick = { cat = c }, label = { Text(c.displayName) })
+                        }
                     }
                     OutlinedTextField(value = fuel, onValueChange = { fuel = it }, label = { Text("Fuel (L)") })
                     OutlinedTextField(value = dist, onValueChange = { dist = it }, label = { Text("Distance (km)") })
@@ -134,9 +140,10 @@ fun TripsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = pct, onValueChange = { pct = it }, label = { Text("First part % (10-90)") })
                     Text("Second part category:")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = secondCat == TripCategory.OFFICE, onClick = { secondCat = TripCategory.OFFICE }, label = { Text("OFFICE") })
-                        FilterChip(selected = secondCat == TripCategory.PERSONAL, onClick = { secondCat = TripCategory.PERSONAL }, label = { Text("PERSONAL") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TripCategory.entries.forEach { c ->
+                            FilterChip(selected = secondCat == c, onClick = { secondCat = c }, label = { Text(c.displayName) })
+                        }
                     }
                 }
             },

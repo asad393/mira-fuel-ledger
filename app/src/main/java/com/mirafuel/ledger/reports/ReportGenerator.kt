@@ -3,6 +3,8 @@ package com.mirafuel.ledger.reports
 import android.content.Context
 import com.mirafuel.ledger.accounting.AccountingEngine
 import com.mirafuel.ledger.accounting.LedgerSummary
+import com.mirafuel.ledger.database.entity.SensorReadingEntity
+import com.mirafuel.ledger.database.entity.SupportedSensorEntity
 import com.mirafuel.ledger.database.entity.TripEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -35,6 +37,7 @@ class ReportGenerator @Inject constructor(
 ) {
     private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US)
 
     fun buildReport(period: ReportPeriod, allTrips: List<TripEntity>, nowMs: Long = System.currentTimeMillis()): GeneratedReport {
         val cutoffMs = when (period) {
@@ -47,6 +50,51 @@ class ReportGenerator @Inject constructor(
         val summary = AccountingEngine.calculateSummary(filtered)
         val avgKmPerL = if (summary.totalLitres > 0.0) summary.totalDistanceKm / summary.totalLitres else 0.0
         return GeneratedReport(period, summary, filtered, avgKmPerL)
+    }
+
+    fun exportRawSensorLogCsv(
+        readings: List<SensorReadingEntity>,
+        supportedSensors: List<SupportedSensorEntity>
+    ): File {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, "mira_elm327_sensor_research_log.csv")
+        val sb = StringBuilder()
+
+        sb.appendLine("# DISCOVERED ECU SENSORS")
+        sb.appendLine("PID,Name,Unit,Status,ECU Address,Last Tested EpochMs")
+        for (s in supportedSensors) {
+            sb.appendLine(
+                listOf(
+                    s.pid,
+                    csvEscape(s.name),
+                    csvEscape(s.unit),
+                    s.status.name,
+                    s.ecuSourceAddress,
+                    s.lastTestedAtMs
+                ).joinToString(",")
+            )
+        }
+        sb.appendLine()
+        sb.appendLine("# RAW ELM327 TRANSMITTED SENSOR LOG")
+        sb.appendLine("Reading ID,ISO Timestamp,EpochMs,Trip ID,PID,Raw ELM327 Response,Parsed Value,Unit,Quality,ECU Address")
+        for (r in readings) {
+            sb.appendLine(
+                listOf(
+                    r.id,
+                    isoFmt.format(Date(r.timestampMs)),
+                    r.timestampMs,
+                    r.tripId ?: "DISCOVERY",
+                    r.pid,
+                    csvEscape(r.rawResponse.replace("\r", " ").replace("\n", " | ")),
+                    r.parsedValue?.toString() ?: "",
+                    csvEscape(r.unit),
+                    r.dataQuality.name,
+                    r.sourceEcuAddress
+                ).joinToString(",")
+            )
+        }
+        file.writeText(sb.toString(), Charsets.UTF_8)
+        return file
     }
 
     fun exportCsv(report: GeneratedReport, fileNamePrefix: String = "mira_fuel_report"): File {
@@ -65,7 +113,7 @@ class ReportGenerator @Inject constructor(
                     dateFmt.format(startD),
                     timeFmt.format(startD),
                     endStr,
-                    t.category.name,
+                    t.category.displayName,
                     "%.2f".format(Locale.US, t.distanceKm),
                     t.durationSeconds,
                     t.ecoIdleStoppedSeconds,
@@ -81,10 +129,13 @@ class ReportGenerator @Inject constructor(
             )
         }
         sb.appendLine()
-        sb.appendLine("SUMMARY,Office Litres,Personal Litres,Office Expense (PKR),Friend 50% Share (PKR),Owner Total (PKR)")
+        sb.appendLine("SUMMARY,Car Pooling Litres,Office Self Litres,Personal Litres,Car Pooling Expense (PKR),Friend 50% Share (PKR),Owner Total (PKR)")
         sb.appendLine(
-            "TOTAL,${"%.3f".format(Locale.US, report.summary.officeLitres)},${"%.3f".format(Locale.US, report.summary.personalLitres)}," +
-                "${"%.2f".format(Locale.US, report.summary.officeExpensePkr)},${"%.2f".format(Locale.US, report.summary.friendSharePkr)}," +
+            "TOTAL,${"%.3f".format(Locale.US, report.summary.carPoolingLitres)}," +
+                "${"%.3f".format(Locale.US, report.summary.officeSelfLitres)}," +
+                "${"%.3f".format(Locale.US, report.summary.personalLitres)}," +
+                "${"%.2f".format(Locale.US, report.summary.carPoolingExpensePkr)}," +
+                "${"%.2f".format(Locale.US, report.summary.friendSharePkr)}," +
                 "${"%.2f".format(Locale.US, report.summary.ownerTotalExpensePkr)}"
         )
 
@@ -92,10 +143,6 @@ class ReportGenerator @Inject constructor(
         return file
     }
 
-    /**
-     * Generates a valid OpenXML (.xlsx) workbook with two sheets (Trips + 50-50 Settlement Summary)
-     * using pure Java ZipOutputStream so it works offline with zero heavyweight POI dependency.
-     */
     fun exportXlsx(report: GeneratedReport, fileNamePrefix: String = "mira_fuel_report"): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, "${fileNamePrefix}_${report.period.name.lowercase()}.xlsx")
@@ -116,7 +163,7 @@ class ReportGenerator @Inject constructor(
                     dateFmt.format(Date(t.startTimestampMs)),
                     timeFmt.format(Date(t.startTimestampMs)),
                     t.endTimestampMs?.let { timeFmt.format(Date(it)) } ?: "",
-                    t.category.name,
+                    t.category.displayName,
                     t.distanceKm,
                     t.durationSeconds,
                     t.ecoIdleStoppedSeconds,
@@ -134,12 +181,15 @@ class ReportGenerator @Inject constructor(
         val summaryRows = listOf(
             listOf("Metric", "Value"),
             listOf("Report Period", report.period.name),
-            listOf("Office Trips", report.summary.officeTripsCount),
-            listOf("Office Fuel (L)", report.summary.officeLitres),
-            listOf("Office Expense (PKR)", report.summary.officeExpensePkr),
+            listOf("Car Pooling Trips (50/50)", report.summary.carPoolingTripsCount),
+            listOf("Car Pooling Fuel (L)", report.summary.carPoolingLitres),
+            listOf("Car Pooling Expense (PKR)", report.summary.carPoolingExpensePkr),
             listOf("Friend 50% Share (PKR)", report.summary.friendSharePkr),
-            listOf("Owner Office Share (PKR)", report.summary.ownerShareOfOfficePkr),
-            listOf("Personal Trips", report.summary.personalTripsCount),
+            listOf("Owner Car Pooling Share (PKR)", report.summary.ownerShareOfCarPoolingPkr),
+            listOf("Office Self Trips (100% Owner)", report.summary.officeSelfTripsCount),
+            listOf("Office Self Fuel (L)", report.summary.officeSelfLitres),
+            listOf("Office Self Expense (PKR)", report.summary.officeSelfExpensePkr),
+            listOf("Personal Trips (100% Owner)", report.summary.personalTripsCount),
             listOf("Personal Fuel (L)", report.summary.personalLitres),
             listOf("Personal Expense (PKR)", report.summary.personalExpensePkr),
             listOf("Owner Grand Total (PKR)", report.summary.ownerTotalExpensePkr)

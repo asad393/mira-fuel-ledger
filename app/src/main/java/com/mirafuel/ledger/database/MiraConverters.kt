@@ -11,7 +11,10 @@ import com.mirafuel.ledger.database.entity.TripCategory
 
 class MiraConverters {
     @TypeConverter fun fromTripCategory(v: TripCategory): String = v.name
-    @TypeConverter fun toTripCategory(v: String): TripCategory = TripCategory.valueOf(v)
+    @TypeConverter fun toTripCategory(v: String): TripCategory = when (v) {
+        "OFFICE" -> TripCategory.CAR_POOLING
+        else -> TripCategory.valueOf(v)
+    }
 
     @TypeConverter fun fromCalcMethod(v: FuelCalculationMethod): String = v.name
     @TypeConverter fun toCalcMethod(v: String): FuelCalculationMethod = FuelCalculationMethod.valueOf(v)

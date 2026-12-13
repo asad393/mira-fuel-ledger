@@ -5,9 +5,10 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-enum class TripCategory {
-    OFFICE,
-    PERSONAL
+enum class TripCategory(val displayName: String, val isShared5050: Boolean) {
+    PERSONAL("Personal", false),
+    OFFICE_SELF("Office Self", false),
+    CAR_POOLING("Car Pooling", true)
 }
 
 enum class FuelCalculationMethod {
@@ -231,10 +232,12 @@ data class MonthlySettlementEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val year: Int,
     val month: Int, // 1-12
-    val totalOfficeLitres: Double,
-    val totalOfficeExpensePkr: Double,
+    val totalCarPoolingLitres: Double,
+    val totalCarPoolingExpensePkr: Double,
     val friendSharePkr: Double,
     val ownerSharePkr: Double,
+    val totalOfficeSelfLitres: Double,
+    val totalOfficeSelfExpensePkr: Double,
     val totalPersonalLitres: Double,
     val totalPersonalExpensePkr: Double,
     val amountPaidByFriendPkr: Double = 0.0,

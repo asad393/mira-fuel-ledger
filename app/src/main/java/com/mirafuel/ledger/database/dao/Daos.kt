@@ -77,6 +77,12 @@ interface SensorReadingDao {
 
     @Query("SELECT COUNT(*) FROM sensor_readings WHERE tripId = :tripId")
     suspend fun countForTrip(tripId: Long): Int
+
+    @Query("SELECT * FROM sensor_readings ORDER BY timestampMs DESC LIMIT :limit")
+    suspend fun getAllReadings(limit: Int = 50000): List<SensorReadingEntity>
+
+    @Query("SELECT COUNT(*) FROM sensor_readings")
+    fun observeTotalCount(): Flow<Int>
 }
 
 @Dao

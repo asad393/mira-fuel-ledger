@@ -18,6 +18,17 @@ data class PidDiscoveryResult(
     val ecuAddress: String
 )
 
+data class ProbedSensorRecord(
+    val pidCode: String,
+    val pidNumber: Int,
+    val name: String,
+    val unit: String,
+    val rawResponse: String,
+    val parsedValue: Double?,
+    val ecuAddress: String,
+    val success: Boolean
+)
+
 class Elm327Client(
     private val transport: ObdTransport,
     private val commandTimeoutMs: Int = 2000,
@@ -74,24 +85,24 @@ class Elm327Client(
     }
 
     /**
-     * Dynamically discovers supported Mode 01 PIDs using 0100 -> 0120 -> 0140 -> 0160
+     * Dynamically discovers supported Mode 01 PIDs using 0100 -> 0120 -> 0140 -> 0160 -> 0180 -> 01A0 -> 01C0
      * without continuously polling unsupported PIDs.
      */
     suspend fun discoverSupportedPids(): Result<PidDiscoveryResult> {
         val supported = mutableSetOf<Int>()
-        val bitmapChain = listOf(0x00, 0x20, 0x40, 0x60)
+        val bitmapChain = listOf(0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0)
 
         for (base in bitmapChain) {
             val pidEnum = ObdPid.fromPidNumber(base) ?: break
-            val rawResult = sendWithRetry(pidEnum.code)
-            if (rawResult.isFailure) {
-                val error = rawResult.exceptionOrNull()
+            val respResult = sendWithRetry(pidEnum.code)
+            if (respResult.isFailure) {
                 if (base == 0x00) {
-                    return Result.failure(error ?: IllegalStateException("PID discovery failed"))
+                    return Result.failure(respResult.exceptionOrNull() ?: IllegalStateException("0100 failed"))
+                } else {
+                    break
                 }
-                break
             }
-            val rawResp = rawResult.getOrThrow()
+            val rawResp = respResult.getOrThrow()
 
             val parsed = CanFrameParser.parseResponse(rawResp, expectedMode = 0x41, expectedPid = base)
             if (parsed is CanParseResult.Success && parsed.payloads.isNotEmpty()) {
@@ -102,7 +113,6 @@ class Elm327Client(
                 val bits = ObdPidDecoder.decodeSupportedPidBitmap(base, p.dataBytes)
                 supported.addAll(bits)
 
-                // Bit 32 (base + 0x20) indicates whether the next supported-PID range is supported
                 val nextRangePid = base + 0x20
                 if (!bits.contains(nextRangePid)) {
                     break
@@ -131,6 +141,110 @@ class Elm327Client(
         )
     }
 
+    /**
+     * Discovers all supported PIDs across 0100..01C0 and probes EVERY discovered PID
+     * (including unmapped/unknown PIDs) to capture raw ELM327 data for research & development.
+     */
+    suspend fun discoverAndProbeAllSensors(): Result<Pair<PidDiscoveryResult, List<ProbedSensorRecord>>> {
+        val discovery = discoverSupportedPids().getOrElse { return Result.failure(it) }
+        val records = mutableListOf<ProbedSensorRecord>()
+        val bitmapBases = setOf(0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0)
+
+        for (pidNum in discovery.supportedPidNumbers.sorted()) {
+            if (bitmapBases.contains(pidNum)) continue
+            val pidCode = "01%02X".format(pidNum)
+            val knownPid = ObdPid.fromPidNumber(pidNum)
+            val rawRes = sendWithRetry(pidCode)
+            if (rawRes.isFailure) {
+                records.add(
+                    ProbedSensorRecord(
+                        pidCode = pidCode,
+                        pidNumber = pidNum,
+                        name = knownPid?.displayName ?: "Unknown PID $pidCode",
+                        unit = knownPid?.unit ?: "raw",
+                        rawResponse = rawRes.exceptionOrNull()?.message ?: "ERR",
+                        parsedValue = null,
+                        ecuAddress = activeEcuAddress,
+                        success = false
+                    )
+                )
+                continue
+            }
+
+            val rawStr = rawRes.getOrThrow().trim()
+            val parsed = CanFrameParser.parseResponse(rawStr, expectedMode = 0x41, expectedPid = pidNum)
+            if (parsed is CanParseResult.Success && parsed.payloads.isNotEmpty()) {
+                val payload = parsed.payloads.first()
+                if (payload.ecuAddress != "UNKNOWN") activeEcuAddress = payload.ecuAddress
+                val decoded = ObdPidDecoder.decode(payload)
+                records.add(
+                    ProbedSensorRecord(
+                        pidCode = pidCode,
+                        pidNumber = pidNum,
+                        name = knownPid?.displayName ?: "Discovered PID $pidCode",
+                        unit = decoded?.unit ?: knownPid?.unit ?: "raw",
+                        rawResponse = rawStr,
+                        parsedValue = decoded?.numericValue,
+                        ecuAddress = payload.ecuAddress,
+                        success = true
+                    )
+                )
+            } else {
+                records.add(
+                    ProbedSensorRecord(
+                        pidCode = pidCode,
+                        pidNumber = pidNum,
+                        name = knownPid?.displayName ?: "Discovered PID $pidCode",
+                        unit = knownPid?.unit ?: "raw",
+                        rawResponse = rawStr,
+                        parsedValue = null,
+                        ecuAddress = activeEcuAddress,
+                        success = false
+                    )
+                )
+            }
+        }
+        return Result.success(discovery to records)
+    }
+
+    /**
+     * Reads MIL status + DTC count (0101), Confirmed DTCs (03), Pending DTCs (07), and Permanent DTCs (0A).
+     */
+    suspend fun readAllDtcs(): Result<DtcReadResult> {
+        val rawMap = linkedMapOf<String, String>()
+        var milOn = false
+        var ecuCount = 0
+
+        queryPid(ObdPid.MONITOR_STATUS).onSuccess { (decoded, raw) ->
+            rawMap["0101"] = raw
+            milOn = (decoded.extraValues["milOn"] ?: 0.0) > 0.5
+            ecuCount = (decoded.extraValues["dtcCount"] ?: 0.0).toInt()
+        }
+
+        val raw03 = sendWithRetry("03").getOrElse { return Result.failure(it) }.trim()
+        rawMap["03"] = raw03
+        val confirmed = DtcDecoder.parseDtcResponse(raw03, 0x43, DtcCategory.CONFIRMED)
+
+        val raw07 = sendWithRetry("07").getOrNull()?.trim().orEmpty()
+        if (raw07.isNotEmpty()) rawMap["07"] = raw07
+        val pending = if (raw07.isNotEmpty()) DtcDecoder.parseDtcResponse(raw07, 0x47, DtcCategory.PENDING) else emptyList()
+
+        val raw0A = sendWithRetry("0A").getOrNull()?.trim().orEmpty()
+        if (raw0A.isNotEmpty()) rawMap["0A"] = raw0A
+        val permanent = if (raw0A.isNotEmpty()) DtcDecoder.parseDtcResponse(raw0A, 0x4A, DtcCategory.PERMANENT) else emptyList()
+
+        return Result.success(
+            DtcReadResult(
+                milOn = milOn,
+                ecuReportedCount = ecuCount,
+                confirmed = confirmed,
+                pending = pending,
+                permanent = permanent,
+                rawResponses = rawMap
+            )
+        )
+    }
+
     suspend fun queryPid(pid: ObdPid): Result<Pair<DecodedPidValue, String>> {
         val raw = sendWithRetry(pid.code).getOrElse { return Result.failure(it) }
         return when (val parsed = CanFrameParser.parseResponse(raw, expectedMode = 0x41, expectedPid = pid.pidNumber)) {
@@ -154,7 +268,7 @@ class Elm327Client(
         val parsed = CanFrameParser.parseResponse(raw, expectedMode = 0x49)
         if (parsed !is CanParseResult.Success) return null
         val bytes = parsed.payloads.firstOrNull()?.dataBytes ?: return null
-        return bytes.drop(1) // drop message count byte
+        return bytes.drop(1)
             .filter { it in 0x20..0x7E }
             .map { it.toChar() }
             .joinToString("")

@@ -8,7 +8,11 @@ import com.mirafuel.ledger.database.entity.SensorReadingEntity
 import com.mirafuel.ledger.ecu.EcuSessionManager
 import com.mirafuel.ledger.ecu.EcuStatus
 import com.mirafuel.ledger.obd.FuelSystemLoopState
+import com.mirafuel.ledger.database.entity.SupportedSensorEntity
+import com.mirafuel.ledger.obd.DtcReadResult
 import com.mirafuel.ledger.obd.ObdPid
+import com.mirafuel.ledger.obd.ProbedSensorRecord
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,6 +131,82 @@ class SensorRepository @Inject constructor(
         val finalSnap = snap.copy(communicationHealthy = anySuccess)
         _liveSnapshot.value = finalSnap
         return if (anySuccess) finalSnap else null
+    }
+
+    fun observeLoggedReadingsCount(): Flow<Int> = sensorReadingDao.observeTotalCount()
+
+    suspend fun getLoggedReadings(limit: Int = 50000): List<SensorReadingEntity> =
+        sensorReadingDao.getAllReadings(limit)
+
+    /**
+     * Discovers all transmitted Mode 01 PIDs (0100..01C0), probes each one,
+     * updates SupportedSensorEntity, and logs every raw ELM327 response to Room
+     * for later research export.
+     */
+    suspend fun runFullSensorDiscoveryAndLog(vehicleId: Long = 1L): Result<List<ProbedSensorRecord>> {
+        val client = ecuSessionManager.getClient()
+            ?: return Result.failure(IllegalStateException("ECU not connected"))
+
+        val (discovery, probed) = client.discoverAndProbeAllSensors()
+            .getOrElse { return Result.failure(it) }
+
+        val now = System.currentTimeMillis()
+        val sensorEntities = mutableListOf<SupportedSensorEntity>()
+        val readingsToLog = mutableListOf<SensorReadingEntity>()
+
+        for ((pid, status) in discovery.sensorStatuses) {
+            sensorEntities.add(
+                SupportedSensorEntity(
+                    vehicleId = vehicleId,
+                    pid = pid.code,
+                    name = pid.displayName,
+                    unit = pid.unit,
+                    status = status,
+                    lastTestedAtMs = now,
+                    ecuSourceAddress = discovery.ecuAddress
+                )
+            )
+        }
+
+        for (rec in probed) {
+            sensorEntities.add(
+                SupportedSensorEntity(
+                    vehicleId = vehicleId,
+                    pid = rec.pidCode,
+                    name = rec.name,
+                    unit = rec.unit,
+                    status = if (rec.success) SensorAvailabilityStatus.SUPPORTED else SensorAvailabilityStatus.COMMUNICATION_ERROR,
+                    lastTestedAtMs = now,
+                    ecuSourceAddress = rec.ecuAddress
+                )
+            )
+            readingsToLog.add(
+                SensorReadingEntity(
+                    tripId = null,
+                    timestampMs = now,
+                    pid = rec.pidCode,
+                    rawResponse = rec.rawResponse,
+                    parsedValue = rec.parsedValue,
+                    unit = rec.unit,
+                    dataQuality = if (rec.success) DataQuality.VALID else DataQuality.COMMUNICATION_ERROR,
+                    sourceEcuAddress = rec.ecuAddress
+                )
+            )
+        }
+
+        if (sensorEntities.isNotEmpty()) {
+            supportedSensorDao.upsertAll(sensorEntities)
+        }
+        if (readingsToLog.isNotEmpty()) {
+            sensorReadingDao.insertAll(readingsToLog)
+        }
+        return Result.success(probed)
+    }
+
+    suspend fun readDtcs(): Result<DtcReadResult> {
+        val client = ecuSessionManager.getClient()
+            ?: return Result.failure(IllegalStateException("ECU not connected"))
+        return client.readAllDtcs()
     }
 
     suspend fun markSensorStatus(vehicleId: Long, pid: ObdPid, status: SensorAvailabilityStatus) {

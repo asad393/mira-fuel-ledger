@@ -78,7 +78,10 @@ class SimulatedElm327Transport(
                 // Supported: 0142 (Control Module Voltage) -> bit 2 = 0x40
                 formatMode01(0x40, 0x40, 0x00, 0x00, 0x00)
             }
-            cmd == "0160" -> "NO DATA"
+            cmd == "0160" || cmd == "0180" || cmd == "01A0" || cmd == "01C0" -> "NO DATA"
+            cmd == "03" -> formatFrame("4300")
+            cmd == "07" -> formatFrame("4700")
+            cmd == "0A" -> formatFrame("4A00")
             else -> handleSensorPid(cmd)
         }
 

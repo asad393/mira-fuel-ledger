@@ -5,7 +5,6 @@ import com.mirafuel.ledger.database.dao.MonthlySettlementDao
 import com.mirafuel.ledger.database.dao.TripDao
 import com.mirafuel.ledger.database.entity.FuelPriceEntity
 import com.mirafuel.ledger.database.entity.MonthlySettlementEntity
-import com.mirafuel.ledger.database.entity.TripEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.Calendar
@@ -40,7 +39,7 @@ class AccountingRepository @Inject constructor(
 
     suspend fun computeAndSaveMonthlySettlement(
         year: Int,
-        month: Int, // 1..12
+        month: Int,
         friendPaidPkr: Double? = null,
         notes: String? = null
     ): MonthlySettlementEntity {
@@ -55,10 +54,12 @@ class AccountingRepository @Inject constructor(
             id = existing?.id ?: 0,
             year = year,
             month = month,
-            totalOfficeLitres = summary.officeLitres,
-            totalOfficeExpensePkr = summary.officeExpensePkr,
+            totalCarPoolingLitres = summary.carPoolingLitres,
+            totalCarPoolingExpensePkr = summary.carPoolingExpensePkr,
             friendSharePkr = summary.friendSharePkr,
-            ownerSharePkr = summary.ownerShareOfOfficePkr,
+            ownerSharePkr = summary.ownerShareOfCarPoolingPkr,
+            totalOfficeSelfLitres = summary.officeSelfLitres,
+            totalOfficeSelfExpensePkr = summary.officeSelfExpensePkr,
             totalPersonalLitres = summary.personalLitres,
             totalPersonalExpensePkr = summary.personalExpensePkr,
             amountPaidByFriendPkr = paid,

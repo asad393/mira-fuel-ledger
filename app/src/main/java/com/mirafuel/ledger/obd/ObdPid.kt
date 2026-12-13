@@ -21,7 +21,11 @@ enum class ObdPid(
     IAT("010F", 0x0F, "Intake Air Temperature", "°C"),
     MAF("0110", 0x10, "Mass Air Flow", "g/s"),
     THROTTLE_POS("0111", 0x11, "Throttle Position", "%"),
+    O2_SENSORS_PRESENT("0113", 0x13, "Oxygen Sensors Present (2 banks)", "bitmap"),
+    OBD_STANDARD("011C", 0x1C, "OBD Standards Conformance", "enum"),
+    RUN_TIME_SINCE_START("011F", 0x1F, "Run Time Since Engine Start", "s"),
     SUPPORTED_20("0120", 0x20, "Supported PIDs [21-40]", "bitmap", true),
+    DIST_WITH_MIL("0121", 0x21, "Distance Traveled with MIL On", "km"),
     FUEL_TANK_LEVEL("012F", 0x2F, "Fuel Tank Level Input", "%"),
     DIST_SINCE_CLR("0131", 0x31, "Distance Since DTCs Cleared", "km"),
     BARO_PRESSURE("0133", 0x33, "Barometric Pressure", "kPa"),
@@ -37,8 +41,13 @@ enum class ObdPid(
     CONTROL_MODULE_VOLTAGE("0142", 0x42, "Control Module Voltage", "V"),
     COMMANDED_EQ_RATIO("0144", 0x44, "Commanded Equivalence Ratio (λ)", "λ"),
     REL_THROTTLE_POS("0145", 0x45, "Relative Throttle Position", "%"),
+    AMBIENT_AIR_TEMP("0146", 0x46, "Ambient Air Temperature", "°C"),
+    FUEL_TYPE("0151", 0x51, "Fuel Type", "enum"),
     ENGINE_FUEL_RATE("015E", 0x5E, "Engine Fuel Rate", "L/h"),
-    SUPPORTED_60("0160", 0x60, "Supported PIDs [61-80]", "bitmap", true);
+    SUPPORTED_60("0160", 0x60, "Supported PIDs [61-80]", "bitmap", true),
+    SUPPORTED_80("0180", 0x80, "Supported PIDs [81-A0]", "bitmap", true),
+    SUPPORTED_A0("01A0", 0xA0, "Supported PIDs [A1-C0]", "bitmap", true),
+    SUPPORTED_C0("01C0", 0xC0, "Supported PIDs [C1-E0]", "bitmap", true);
 
     companion object {
         private val byCode = entries.associateBy { it.code.uppercase() }

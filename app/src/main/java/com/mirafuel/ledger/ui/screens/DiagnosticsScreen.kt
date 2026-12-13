@@ -13,18 +13,26 @@ import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
 import com.mirafuel.ledger.database.entity.FillUpRecordEntity
 import com.mirafuel.ledger.database.entity.SensorAvailabilityStatus
 import com.mirafuel.ledger.database.entity.SupportedSensorEntity
+import com.mirafuel.ledger.obd.DtcReadResult
+import com.mirafuel.ledger.obd.ProbedSensorRecord
 import com.mirafuel.ledger.obd.SimulatedElm327Transport
 
 @Composable
 fun DiagnosticsScreen(
     pairedAdapters: List<DiscoveredAdapter>,
     supportedSensors: List<SupportedSensorEntity>,
+    probedSensors: List<ProbedSensorRecord>,
+    loggedReadingsCount: Int,
+    dtcResult: DtcReadResult?,
     calibrationProfile: CalibrationProfileEntity?,
     fillUps: List<FillUpRecordEntity>,
     onRefreshAdapters: () -> Unit,
     onConnectAdapter: (DiscoveredAdapter) -> Unit,
     onConnectSimulator: (SimulatedElm327Transport.Scenario) -> Unit,
     onDisconnect: () -> Unit,
+    onRunFullSensorDiscovery: () -> Unit,
+    onExportRawSensorLog: () -> Unit,
+    onReadDtcs: () -> Unit,
     onRecordFillUp: (Double, Double, Double) -> Unit
 ) {
     var odoInput by remember { mutableStateOf("") }
@@ -38,7 +46,7 @@ fun DiagnosticsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("OBD-II & Calibration", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("OBD-II, DTC & Research", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
         // Bluetooth Adapter Selection + Simulator
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -63,6 +71,68 @@ fun DiagnosticsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Connect Mira e:S Simulator (Karachi Eco Idle)")
+                }
+            }
+        }
+
+        // DTC Code Read Card
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Diagnostic Trouble Codes (DTC)", fontWeight = FontWeight.Bold)
+                    Button(onClick = onReadDtcs) {
+                        Text("Read DTCs")
+                    }
+                }
+                if (dtcResult == null) {
+                    Text("Tap Read DTCs while connected to check Mode 03 (Confirmed), 07 (Pending), and 0A (Permanent) codes.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text(
+                        "MIL: ${if (dtcResult.milOn) "ON" else "OFF"} • ECU Count: ${dtcResult.ecuReportedCount}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (dtcResult.milOn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                    if (dtcResult.allCodes.isEmpty()) {
+                        Text("No trouble codes stored.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        dtcResult.allCodes.forEach { dtc ->
+                            Text(
+                                "${dtc.code} [${dtc.category.label}] (${dtc.ecuAddress}): ${dtc.description}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full Sensor Discovery & Raw Data Export Card
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sensor Discovery & Research Log", fontWeight = FontWeight.Bold)
+                Text(
+                    "Probes all ECU-transmitted Mode 01 PIDs (0100–01C0), logs raw ELM327 hex frames to SQLite, and exports CSV for research. Logged readings: $loggedReadingsCount",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onRunFullSensorDiscovery, modifier = Modifier.weight(1f)) {
+                        Text("Discover & Log All")
+                    }
+                    OutlinedButton(onClick = onExportRawSensorLog, modifier = Modifier.weight(1f)) {
+                        Text("Export Log CSV")
+                    }
+                }
+                if (probedSensors.isNotEmpty()) {
+                    Text("Latest Discovery Probe (${probedSensors.size} PIDs):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    probedSensors.forEach { rec ->
+                        val valText = rec.parsedValue?.let { "%.2f %s".format(it, rec.unit) } ?: "Raw: ${rec.rawResponse.take(28)}"
+                        Text(
+                            "${rec.pidCode} ${rec.name} -> $valText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (rec.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }

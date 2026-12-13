@@ -70,6 +70,9 @@ fun MiraFuelRoot(viewModel: MainViewModel = hiltViewModel()) {
     val settlements by viewModel.settlements.collectAsState()
     val pairedAdapters by viewModel.pairedAdapters.collectAsState()
     val supportedSensors by viewModel.supportedSensors.collectAsState()
+    val probedSensors by viewModel.probedSensors.collectAsState()
+    val loggedReadingsCount by viewModel.loggedReadingsCount.collectAsState()
+    val dtcResult by viewModel.dtcResult.collectAsState()
     val calProfile by viewModel.calibrationProfile.collectAsState()
     val fillUps by viewModel.fillUps.collectAsState()
     val banner by viewModel.statusBanner.collectAsState()
@@ -145,12 +148,18 @@ fun MiraFuelRoot(viewModel: MainViewModel = hiltViewModel()) {
                 3 -> DiagnosticsScreen(
                     pairedAdapters = pairedAdapters,
                     supportedSensors = supportedSensors,
+                    probedSensors = probedSensors,
+                    loggedReadingsCount = loggedReadingsCount,
+                    dtcResult = dtcResult,
                     calibrationProfile = calProfile,
                     fillUps = fillUps,
                     onRefreshAdapters = viewModel::refreshPairedAdapters,
                     onConnectAdapter = viewModel::connectAdapter,
                     onConnectSimulator = viewModel::connectSimulator,
                     onDisconnect = viewModel::disconnectObd,
+                    onRunFullSensorDiscovery = viewModel::runFullSensorDiscovery,
+                    onExportRawSensorLog = viewModel::exportRawSensorLog,
+                    onReadDtcs = viewModel::readDtcs,
                     onRecordFillUp = viewModel::recordFillUp
                 )
             }

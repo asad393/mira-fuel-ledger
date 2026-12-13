@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "ad14bc51b50d33068744b69e0da82d26",
+    "identityHash": "0f474063c55146188b2718c96a65e9cf",
     "entities": [
       {
         "tableName": "vehicles",
@@ -756,7 +756,7 @@
       },
       {
         "tableName": "monthly_settlements",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `year` INTEGER NOT NULL, `month` INTEGER NOT NULL, `totalOfficeLitres` REAL NOT NULL, `totalOfficeExpensePkr` REAL NOT NULL, `friendSharePkr` REAL NOT NULL, `ownerSharePkr` REAL NOT NULL, `totalPersonalLitres` REAL NOT NULL, `totalPersonalExpensePkr` REAL NOT NULL, `amountPaidByFriendPkr` REAL NOT NULL, `isSettled` INTEGER NOT NULL, `settledAtMs` INTEGER, `notes` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `year` INTEGER NOT NULL, `month` INTEGER NOT NULL, `totalCarPoolingLitres` REAL NOT NULL, `totalCarPoolingExpensePkr` REAL NOT NULL, `friendSharePkr` REAL NOT NULL, `ownerSharePkr` REAL NOT NULL, `totalOfficeSelfLitres` REAL NOT NULL, `totalOfficeSelfExpensePkr` REAL NOT NULL, `totalPersonalLitres` REAL NOT NULL, `totalPersonalExpensePkr` REAL NOT NULL, `amountPaidByFriendPkr` REAL NOT NULL, `isSettled` INTEGER NOT NULL, `settledAtMs` INTEGER, `notes` TEXT)",
         "fields": [
           {
             "fieldPath": "id",
@@ -777,14 +777,14 @@
             "notNull": true
           },
           {
-            "fieldPath": "totalOfficeLitres",
-            "columnName": "totalOfficeLitres",
+            "fieldPath": "totalCarPoolingLitres",
+            "columnName": "totalCarPoolingLitres",
             "affinity": "REAL",
             "notNull": true
           },
           {
-            "fieldPath": "totalOfficeExpensePkr",
-            "columnName": "totalOfficeExpensePkr",
+            "fieldPath": "totalCarPoolingExpensePkr",
+            "columnName": "totalCarPoolingExpensePkr",
             "affinity": "REAL",
             "notNull": true
           },
@@ -797,6 +797,18 @@
           {
             "fieldPath": "ownerSharePkr",
             "columnName": "ownerSharePkr",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalOfficeSelfLitres",
+            "columnName": "totalOfficeSelfLitres",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalOfficeSelfExpensePkr",
+            "columnName": "totalOfficeSelfExpensePkr",
             "affinity": "REAL",
             "notNull": true
           },
@@ -1033,7 +1045,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ad14bc51b50d33068744b69e0da82d26')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0f474063c55146188b2718c96a65e9cf')"
     ]
   }
 }

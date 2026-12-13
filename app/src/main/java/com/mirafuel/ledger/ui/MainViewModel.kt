@@ -14,7 +14,6 @@ import com.mirafuel.ledger.calibration.CalibrationManager
 import com.mirafuel.ledger.database.dao.SupportedSensorDao
 import com.mirafuel.ledger.database.dao.TripDao
 import com.mirafuel.ledger.database.dao.VehicleDao
-import com.mirafuel.ledger.database.entity.BluetoothTransportType
 import com.mirafuel.ledger.database.entity.CalibrationProfileEntity
 import com.mirafuel.ledger.database.entity.FillUpRecordEntity
 import com.mirafuel.ledger.database.entity.MonthlySettlementEntity
@@ -24,6 +23,8 @@ import com.mirafuel.ledger.database.entity.TripEntity
 import com.mirafuel.ledger.database.entity.VehicleEntity
 import com.mirafuel.ledger.ecu.EcuSessionManager
 import com.mirafuel.ledger.ecu.EcuStatus
+import com.mirafuel.ledger.obd.DtcReadResult
+import com.mirafuel.ledger.obd.ProbedSensorRecord
 import com.mirafuel.ledger.obd.SimulatedElm327Transport
 import com.mirafuel.ledger.reports.GeneratedReport
 import com.mirafuel.ledger.reports.ReportGenerator
@@ -72,7 +73,7 @@ class MainViewModel @Inject constructor(
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            LedgerSummary(0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            LedgerSummary(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         )
 
     val latestFuelPrice = accountingRepository.observeLatestFuelPrice()
@@ -83,6 +84,9 @@ class MainViewModel @Inject constructor(
 
     val supportedSensors: StateFlow<List<SupportedSensorEntity>> = supportedSensorDao.observeForVehicle(1L)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val loggedReadingsCount: StateFlow<Int> = sensorRepository.observeLoggedReadingsCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val calibrationProfile: StateFlow<CalibrationProfileEntity?> = calibrationManager.observeLatestProfile()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -95,6 +99,12 @@ class MainViewModel @Inject constructor(
 
     private val _pairedAdapters = MutableStateFlow<List<DiscoveredAdapter>>(emptyList())
     val pairedAdapters: StateFlow<List<DiscoveredAdapter>> = _pairedAdapters.asStateFlow()
+
+    private val _dtcResult = MutableStateFlow<DtcReadResult?>(null)
+    val dtcResult: StateFlow<DtcReadResult?> = _dtcResult.asStateFlow()
+
+    private val _probedSensors = MutableStateFlow<List<ProbedSensorRecord>>(emptyList())
+    val probedSensors: StateFlow<List<ProbedSensorRecord>> = _probedSensors.asStateFlow()
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -145,6 +155,51 @@ class MainViewModel @Inject constructor(
             bluetoothManager.disconnect()
             ecuSessionManager.reset()
             _statusBanner.value = "OBD disconnected"
+        }
+    }
+
+    fun runFullSensorDiscovery() {
+        viewModelScope.launch {
+            _statusBanner.value = "Probing all ECU Mode 01 PIDs & logging raw data..."
+            val res = sensorRepository.runFullSensorDiscoveryAndLog()
+            if (res.isSuccess) {
+                val list = res.getOrThrow()
+                _probedSensors.value = list
+                val okCount = list.count { it.success }
+                _statusBanner.value = "Discovered & logged $okCount/${list.size} transmitted PIDs"
+            } else {
+                _statusBanner.value = "Discovery failed: ${res.exceptionOrNull()?.message}"
+            }
+        }
+    }
+
+    fun exportRawSensorLog() {
+        viewModelScope.launch {
+            val readings = sensorRepository.getLoggedReadings()
+            if (readings.isEmpty()) {
+                _statusBanner.value = "No raw sensor readings logged yet. Run Sensor Discovery or a trip first."
+                return@launch
+            }
+            val file = reportGenerator.exportRawSensorLogCsv(readings, supportedSensors.value)
+            shareFile(file, "text/csv", "Export ELM327 Sensor Research Log")
+        }
+    }
+
+    fun readDtcs() {
+        viewModelScope.launch {
+            _statusBanner.value = "Reading DTCs (Modes 03, 07, 0A)..."
+            val res = sensorRepository.readDtcs()
+            if (res.isSuccess) {
+                val dtcs = res.getOrThrow()
+                _dtcResult.value = dtcs
+                _statusBanner.value = if (dtcs.allCodes.isEmpty()) {
+                    "No DTCs found (MIL ${if (dtcs.milOn) "ON" else "OFF"})"
+                } else {
+                    "Found ${dtcs.allCodes.size} DTC(s)"
+                }
+            } else {
+                _statusBanner.value = "DTC read failed: ${res.exceptionOrNull()?.message}"
+            }
         }
     }
 
@@ -231,22 +286,26 @@ class MainViewModel @Inject constructor(
         } else {
             reportGenerator.exportCsv(report)
         }
-        val uri = FileProvider.getUriForFile(
-            appContext,
-            "${appContext.packageName}.fileprovider",
-            file
-        )
         val mime = if (asExcel) {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         } else {
             "text/csv"
         }
+        shareFile(file, mime, "Export Mira Fuel Report")
+    }
+
+    private fun shareFile(file: File, mimeType: String, chooserTitle: String) {
+        val uri = FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            file
+        )
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = mime
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        appContext.startActivity(Intent.createChooser(shareIntent, "Export Mira Fuel Report").apply {
+        appContext.startActivity(Intent.createChooser(shareIntent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
     }

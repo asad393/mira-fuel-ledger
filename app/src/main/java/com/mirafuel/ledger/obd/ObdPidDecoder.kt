@@ -93,7 +93,7 @@ object ObdPidDecoder {
                 DecodedPidValue(pid, pct, "%.2f%%".format(pct), "%", payload.ecuAddress)
             }
 
-            ObdPid.COOLANT_TEMP, ObdPid.IAT -> {
+            ObdPid.COOLANT_TEMP, ObdPid.IAT, ObdPid.AMBIENT_AIR_TEMP -> {
                 if (d.isEmpty()) return null
                 val tempC = (d[0] - 40).toDouble()
                 DecodedPidValue(pid, tempC, "%.0f °C".format(tempC), "°C", payload.ecuAddress)
@@ -141,7 +141,7 @@ object ObdPidDecoder {
                 DecodedPidValue(pid, pct, "%.1f%%".format(pct), "%", payload.ecuAddress)
             }
 
-            ObdPid.DIST_SINCE_CLR -> {
+            ObdPid.DIST_SINCE_CLR, ObdPid.DIST_WITH_MIL, ObdPid.RUN_TIME_SINCE_START -> {
                 if (d.size < 2) return null
                 val km = ((256 * d[0]) + d[1]).toDouble()
                 DecodedPidValue(pid, km, "%.0f km".format(km), "km", payload.ecuAddress)
@@ -180,7 +180,13 @@ object ObdPidDecoder {
                 DecodedPidValue(pid, lph, "%.2f L/h".format(lph), "L/h", payload.ecuAddress)
             }
 
-            ObdPid.SUPPORTED_00, ObdPid.SUPPORTED_20, ObdPid.SUPPORTED_40, ObdPid.SUPPORTED_60 -> {
+            ObdPid.O2_SENSORS_PRESENT, ObdPid.OBD_STANDARD, ObdPid.FUEL_TYPE -> {
+                if (d.isEmpty()) return null
+                DecodedPidValue(pid, d[0].toDouble(), "0x%02X".format(d[0]), pid.unit, payload.ecuAddress)
+            }
+
+            ObdPid.SUPPORTED_00, ObdPid.SUPPORTED_20, ObdPid.SUPPORTED_40, ObdPid.SUPPORTED_60,
+            ObdPid.SUPPORTED_80, ObdPid.SUPPORTED_A0, ObdPid.SUPPORTED_C0 -> {
                 val base = pid.pidNumber
                 val set = decodeSupportedPidBitmap(base, d)
                 DecodedPidValue(

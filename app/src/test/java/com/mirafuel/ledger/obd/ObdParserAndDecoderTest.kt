@@ -69,4 +69,26 @@ class ObdParserAndDecoderTest {
         assertEquals(11.72, clientB.queryPid(ObdPid.LTFT_B1).getOrThrow().first.numericValue!!, 0.5)
         assertEquals(14.9, clientB.queryPid(ObdPid.CONTROL_MODULE_VOLTAGE).getOrThrow().first.numericValue!!, 0.05)
     }
+
+    @Test
+    fun `decode Mode 03 DTCs including P0171 and U0100`() {
+        // 7E8 single frame: 06 bytes -> 43 02 01 71 C1 00 (P0171, U0100)
+        val raw = "7E80643020171C100\r\n>"
+        val dtcs = DtcDecoder.parseDtcResponse(raw, 0x43, DtcCategory.CONFIRMED)
+        assertEquals(2, dtcs.size)
+        assertEquals("P0171", dtcs[0].code)
+        assertEquals("U0100", dtcs[1].code)
+        assertEquals("7E8", dtcs[0].ecuAddress)
+    }
+
+    @Test
+    fun `discoverAndProbeAllSensors probes and captures raw ELM327 data`() = runTest {
+        val sim = SimulatedElm327Transport(SimulatedElm327Transport.Scenario.DATASET_A_STATIC)
+        sim.connect()
+        val client = Elm327Client(sim)
+        assertTrue(client.initialize().isSuccess)
+        val (discovery, records) = client.discoverAndProbeAllSensors().getOrThrow()
+        assertTrue(discovery.supportedPidNumbers.contains(0x0C))
+        assertTrue(records.any { it.pidCode == "010C" && it.success && it.rawResponse.contains("410C") })
+    }
 }

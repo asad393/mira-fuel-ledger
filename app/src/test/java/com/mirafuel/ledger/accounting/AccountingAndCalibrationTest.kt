@@ -17,20 +17,24 @@ import org.junit.Test
 class AccountingAndCalibrationTest {
 
     @Test
-    fun `50-50 accounting matches specification example and excludes personal trips`() {
+    fun `50-50 accounting applies only to CAR_POOLING and excludes OFFICE_SELF and PERSONAL`() {
         val trips = listOf(
-            TripEntity(id = 1, startTimestampMs = 1000L, category = TripCategory.OFFICE, estimatedFuelLitres = 0.85, fuelPricePerLitre = 300.0, fuelExpensePkr = 0.85 * 300.0, isCompleted = true),
-            TripEntity(id = 2, startTimestampMs = 2000L, category = TripCategory.OFFICE, estimatedFuelLitres = 1.10, fuelPricePerLitre = 300.0, fuelExpensePkr = 1.10 * 300.0, isCompleted = true),
-            TripEntity(id = 3, startTimestampMs = 3000L, category = TripCategory.PERSONAL, estimatedFuelLitres = 0.40, fuelPricePerLitre = 300.0, fuelExpensePkr = 0.40 * 300.0, isCompleted = true)
+            TripEntity(id = 1, startTimestampMs = 1000L, category = TripCategory.CAR_POOLING, estimatedFuelLitres = 0.85, fuelPricePerLitre = 300.0, fuelExpensePkr = 0.85 * 300.0, isCompleted = true),
+            TripEntity(id = 2, startTimestampMs = 2000L, category = TripCategory.CAR_POOLING, estimatedFuelLitres = 1.10, fuelPricePerLitre = 300.0, fuelExpensePkr = 1.10 * 300.0, isCompleted = true),
+            TripEntity(id = 3, startTimestampMs = 3000L, category = TripCategory.OFFICE_SELF, estimatedFuelLitres = 0.60, fuelPricePerLitre = 300.0, fuelExpensePkr = 0.60 * 300.0, isCompleted = true),
+            TripEntity(id = 4, startTimestampMs = 4000L, category = TripCategory.PERSONAL, estimatedFuelLitres = 0.40, fuelPricePerLitre = 300.0, fuelExpensePkr = 0.40 * 300.0, isCompleted = true)
         )
 
         val summary = AccountingEngine.calculateSummary(trips)
-        assertEquals(1.95, summary.officeLitres, 1e-6)
-        assertEquals(585.0, summary.officeExpensePkr, 1e-2)
+        assertEquals(1.95, summary.carPoolingLitres, 1e-6)
+        assertEquals(585.0, summary.carPoolingExpensePkr, 1e-2)
         assertEquals(292.50, summary.friendSharePkr, 1e-2)
+        assertEquals(0.60, summary.officeSelfLitres, 1e-6)
+        assertEquals(180.0, summary.officeSelfExpensePkr, 1e-2)
         assertEquals(0.40, summary.personalLitres, 1e-6)
         assertEquals(120.0, summary.personalExpensePkr, 1e-2)
-        assertEquals(412.50, summary.ownerTotalExpensePkr, 1e-2)
+        // Owner pays 292.50 (50% car pool) + 180.00 (office self) + 120.00 (personal) = 592.50
+        assertEquals(592.50, summary.ownerTotalExpensePkr, 1e-2)
     }
 
     @Test
@@ -45,12 +49,10 @@ class AccountingAndCalibrationTest {
 
         val manager = CalibrationManager(calDao, tripDao)
 
-        // Short 2L top-up -> must NOT calibrate the model
         val shortRes = manager.recordFullTankFillUp(odometerKm = 45010.0, actualLitresPurchased = 2.0, obdEstimatedLitres = 1.8, pricePerLitrePkr = 300.0)
         assertFalse(shortRes.accepted)
         assertFalse(shortRes.newProfile.isCalibrated)
 
-        // Two full-tank fill-ups -> calibrates model with weighted factor (20+18)/(18+16) = 38/34 = 1.1176
         coEvery { calDao.getAllFillUps() } returns listOf(
             FillUpRecordEntity(id = 2, timestampMs = 1000L, odometerKm = 45300.0, actualLitresPurchased = 20.0, obdEstimatedLitresSinceLastFull = 18.0, pricePerLitrePkr = 300.0, ratioActualToEstimated = 20.0 / 18.0, includedInCalibration = true)
         )

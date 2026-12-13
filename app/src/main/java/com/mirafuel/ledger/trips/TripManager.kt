@@ -28,7 +28,7 @@ import javax.inject.Singleton
 
 data class ActiveTripState(
     val tripId: Long? = null,
-    val category: TripCategory = TripCategory.OFFICE,
+    val category: TripCategory = TripCategory.CAR_POOLING,
     val isRecording: Boolean = false,
     val isPaused: Boolean = false,
     val startTimestampMs: Long = 0L,
@@ -130,7 +130,7 @@ class TripManager @Inject constructor(
             isRecording = true,
             isPaused = false,
             startTimestampMs = now,
-            statusMessage = "${category.name} trip started"
+            statusMessage = "${category.displayName} trip started"
         )
         return tripId
     }

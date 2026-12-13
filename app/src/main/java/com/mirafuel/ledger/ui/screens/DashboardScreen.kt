@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mirafuel.ledger.bluetooth.BluetoothConnectionState
 import com.mirafuel.ledger.database.entity.TripCategory
@@ -86,7 +87,7 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (activeTrip.isRecording) "ACTIVE ${activeTrip.category.name} TRIP" else "NO ACTIVE TRIP",
+                        if (activeTrip.isRecording) "ACTIVE: ${activeTrip.category.displayName.uppercase()}" else "NO ACTIVE TRIP",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = if (activeTrip.isRecording) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -125,20 +126,29 @@ fun DashboardScreen(
             }
         }
 
-        // Prominent OFFICE / PERSONAL Trip Buttons
+        // 3 Prominent Journey Buttons: Personal, Office Self, Car Pooling
         if (!activeTrip.isRecording) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = { onStartTrip(TripCategory.OFFICE) },
-                    modifier = Modifier.weight(1f).height(58.dp)
-                ) {
-                    Text("OFFICE TRIP\n(50/50 Split)", fontWeight = FontWeight.Bold)
-                }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { onStartTrip(TripCategory.PERSONAL) },
-                    modifier = Modifier.weight(1f).height(58.dp)
+                    modifier = Modifier.weight(1f).height(64.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                 ) {
-                    Text("PERSONAL TRIP\n(100% Mine)", fontWeight = FontWeight.Bold)
+                    Text("PERSONAL\n(100% Mine)", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = { onStartTrip(TripCategory.OFFICE_SELF) },
+                    modifier = Modifier.weight(1f).height(64.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Text("OFFICE SELF\n(100% Mine)", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+                }
+                Button(
+                    onClick = { onStartTrip(TripCategory.CAR_POOLING) },
+                    modifier = Modifier.weight(1f).height(64.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Text("CAR POOLING\n(50/50 Split)", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
                 }
             }
         } else {
@@ -176,17 +186,14 @@ fun DashboardScreen(
             title = { Text("Emergency Trip Correction") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = selectedCat == TripCategory.OFFICE,
-                            onClick = { selectedCat = TripCategory.OFFICE },
-                            label = { Text("OFFICE") }
-                        )
-                        FilterChip(
-                            selected = selectedCat == TripCategory.PERSONAL,
-                            onClick = { selectedCat = TripCategory.PERSONAL },
-                            label = { Text("PERSONAL") }
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TripCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCat == cat,
+                                onClick = { selectedCat = cat },
+                                label = { Text(cat.displayName) }
+                            )
+                        }
                     }
                     OutlinedTextField(value = fuelInput, onValueChange = { fuelInput = it }, label = { Text("Fuel (L)") })
                     OutlinedTextField(value = distInput, onValueChange = { distInput = it }, label = { Text("Distance (km)") })

@@ -35,26 +35,37 @@ fun FinancialsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("50/50 Office Fuel Ledger", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Fuel Ledger & 50/50 Split", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-        // Office vs Personal Breakdown
+        // Car Pooling (Shared 50/50)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Office Trips (Shared 50/50)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Text("Trips: ${summary.officeTripsCount} • Distance: ${"%.1f".format(summary.officeDistanceKm)} km")
-                Text("Office Fuel: ${"%.3f".format(summary.officeLitres)} L • Total Expense: Rs. ${"%.2f".format(summary.officeExpensePkr)}")
+                Text("Car Pooling (Shared 50/50)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text("Trips: ${summary.carPoolingTripsCount} • Distance: ${"%.1f".format(summary.carPoolingDistanceKm)} km")
+                Text("Fuel: ${"%.3f".format(summary.carPoolingLitres)} L • Total Expense: Rs. ${"%.2f".format(summary.carPoolingExpensePkr)}")
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text("Friend's 50% Contribution: Rs. ${"%.2f".format(summary.friendSharePkr)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("My 50% Office Share: Rs. ${"%.2f".format(summary.ownerShareOfOfficePkr)}")
+                Text("My 50% Car Pooling Share: Rs. ${"%.2f".format(summary.ownerShareOfCarPoolingPkr)}")
             }
         }
 
+        // Office Self (100% Owner)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Personal Trips (Excluded from Settlement)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                Text("Office Self (Solo — Excluded from Settlement)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+                Text("Trips: ${summary.officeSelfTripsCount} • Distance: ${"%.1f".format(summary.officeSelfDistanceKm)} km")
+                Text("Fuel: ${"%.3f".format(summary.officeSelfLitres)} L • Expense: Rs. ${"%.2f".format(summary.officeSelfExpensePkr)}")
+            }
+        }
+
+        // Personal (100% Owner)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Personal (Excluded from Settlement)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
                 Text("Trips: ${summary.personalTripsCount} • Distance: ${"%.1f".format(summary.personalDistanceKm)} km")
-                Text("Personal Fuel: ${"%.3f".format(summary.personalLitres)} L • Expense: Rs. ${"%.2f".format(summary.personalExpensePkr)}")
-                Text("My Grand Total (Office 50% + Personal): Rs. ${"%.2f".format(summary.ownerTotalExpensePkr)}", fontWeight = FontWeight.SemiBold)
+                Text("Fuel: ${"%.3f".format(summary.personalLitres)} L • Expense: Rs. ${"%.2f".format(summary.personalExpensePkr)}")
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text("My Grand Total (50% Car Pool + Office Self + Personal): Rs. ${"%.2f".format(summary.ownerTotalExpensePkr)}", fontWeight = FontWeight.SemiBold)
             }
         }
 
